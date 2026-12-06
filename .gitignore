@@ -15,3 +15,5 @@ backend/internal/webui/dist/*
 .DS_Store
 .idea/
 *.tsbuildinfo
+/backups/
+/.artifacts/
