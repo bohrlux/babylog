@@ -2,6 +2,7 @@ import { createFileRoute, Navigate, Outlet, useRouterState } from '@tanstack/rea
 import { AlertCircle, RotateCw } from 'lucide-react';
 import { Fragment, useEffect } from 'react';
 import { AppShell } from '@/components/app-shell';
+import { BabyRefreshStatus } from '@/components/baby-refresh-status';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyActions, EmptyDescription, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -99,6 +100,7 @@ function AuthenticatedLayout() {
   return (
     <AppShell>
       <Fragment key={routeScopeKey}>
+        {!accountRoute && activeBabyId !== null && <BabyRefreshStatus babyId={activeBabyId} />}
         <Outlet />
       </Fragment>
     </AppShell>

@@ -22,7 +22,7 @@ if (!fs.existsSync(targetPath)) {
 }
 
 const virtualUrl = '/src/__temp_ts_check__.mts';
-const virtualId = path.resolve(process.cwd(), 'src/__temp_ts_check__.mts');
+const virtualId = path.resolve(process.cwd(), 'src/__temp_ts_check__.mts').replaceAll('\\', '/');
 
 const { createServer } = await import(
   pathToFileURL(path.resolve(process.cwd(), 'node_modules/vite/dist/node/index.js')).href

@@ -211,7 +211,7 @@ function DashboardPage() {
           <span className="text-xs text-muted-foreground">点击查看明细</span>
         </div>
 
-        {summaryQuery.isError ? (
+        {summaryQuery.isError && !summaryQuery.data ? (
           <Card className="border-destructive/40 bg-destructive-soft/30">
             <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div className="flex items-center gap-2.5 text-sm text-destructive-soft-foreground">
@@ -309,7 +309,7 @@ function DashboardPage() {
           }
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: trendsQuery.error instanceof Error ? trendsQuery.error.message : '趋势数据加载失败',
             onRetry: () => void trendsQuery.refetch(),
           }}
@@ -369,7 +369,7 @@ function DashboardPage() {
           description={`近 ${trendDays} 日各时段照护次数`}
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: '节律分布加载失败',
             onRetry: () => void trendsQuery.refetch(),
           }}
@@ -395,7 +395,7 @@ function DashboardPage() {
           growth={summary?.growth}
           referenceDateStr={summary?.date}
           isLoading={summaryQuery.isLoading}
-          isError={summaryQuery.isError}
+          isError={summaryQuery.isError && !summaryQuery.data}
           onRetry={() => void summaryQuery.refetch()}
           onOpenCreate={openGrowthCreate}
         />

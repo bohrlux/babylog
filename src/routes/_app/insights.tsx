@@ -276,7 +276,7 @@ function InsightsPage() {
         }}
         status={{
           isLoading: trendsQuery.isLoading,
-          isError: trendsQuery.isError,
+          isError: trendsQuery.isError && !trendsQuery.data,
           errorMessage: queryErrorText ?? '喂养趋势加载失败',
           onRetry: handleRetry,
         }}
@@ -469,7 +469,7 @@ function InsightsPage() {
           }}
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: queryErrorText ?? '睡眠趋势加载失败',
             onRetry: handleRetry,
           }}
@@ -537,7 +537,7 @@ function InsightsPage() {
           }}
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: queryErrorText ?? '护理趋势加载失败',
             onRetry: handleRetry,
           }}
@@ -617,7 +617,7 @@ function InsightsPage() {
           }}
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: queryErrorText ?? '健康趋势加载失败',
             onRetry: handleRetry,
           }}
@@ -685,7 +685,7 @@ function InsightsPage() {
           }}
           status={{
             isLoading: trendsQuery.isLoading,
-            isError: trendsQuery.isError,
+            isError: trendsQuery.isError && !trendsQuery.data,
             errorMessage: queryErrorText ?? '照护节律加载失败',
             onRetry: handleRetry,
           }}
