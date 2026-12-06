@@ -64,7 +64,7 @@ export function parseCliArgs(argv) {
 }
 
 /**
- * 根据视口名称与宿主机平台生成截屏规格（macOS 无头 Chrome 最小窗宽约 500px，窄屏靠页面内 390px 容器约束）。
+ * 根据视口名称与宿主机平台生成截屏规格（macOS Chrome 与 Windows Edge 最小窗宽约 500px，窄屏靠页面内 390px 容器约束）。
  * @param {string} viewName
  * @param {string} platform
  */
@@ -75,7 +75,7 @@ export function buildViewSpec(viewName, platform = process.platform) {
   if (isDark) query.set('theme', 'dark');
   if (isMobile) query.set('viewport', 'mobile');
   const qs = query.toString();
-  const windowSize = isMobile ? (platform === 'darwin' ? '500,900' : '390,844') : '1280,900';
+  const windowSize = isMobile ? (platform === 'darwin' || platform === 'win32' ? '500,900' : '390,844') : '1280,900';
 
   return {
     name: viewName,
@@ -155,6 +155,7 @@ function runSelfTest() {
   const macMobile = buildViewSpec('mobile-dark', 'darwin');
   assert.equal(macMobile.windowSize, '500,900');
   assert.equal(macMobile.querySuffix, '?theme=dark&viewport=mobile');
+  assert.equal(buildViewSpec('mobile-light', 'win32').windowSize, '500,900');
 
   const linuxMobile = buildViewSpec('mobile-light', 'linux');
   assert.equal(linuxMobile.windowSize, '390,844');
@@ -187,7 +188,7 @@ async function main() {
     process.exit(1);
   }
 
-  const virtualId = path.resolve(process.cwd(), 'src/__temp_preview__.tsx');
+  const virtualId = path.resolve(process.cwd(), 'src/__temp_preview__.tsx').replaceAll('\\', '/');
   const { createServer } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'node_modules/vite/dist/node/index.js')).href
   );

@@ -35,6 +35,46 @@ interface ExportVaccineVisitParams {
 
 const utf8Encoder = new TextEncoder();
 
+/** 导出单次照护事项，UTC 时间避免接收设备时区不同导致时刻偏移。 */
+export function exportReminderCalendar(input: {
+  babyId: number;
+  planId: number;
+  localDate: string;
+  scheduledAt: string;
+  title: string;
+  location: string;
+  note: string;
+}) {
+  const start = new Date(input.scheduledAt);
+  if (!Number.isFinite(start.getTime())) throw new Error('提醒时间无效');
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//BabyLog//Care Reminders//ZH',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:babylog-reminder-${input.babyId}-${input.planId}-${input.localDate}@babylog.local`,
+    `DTSTAMP:${formatUtcStamp(new Date())}`,
+    `DTSTART:${formatUtcStamp(start)}`,
+    `DTEND:${formatUtcStamp(new Date(start.getTime() + 15 * 60000))}`,
+    `SUMMARY:${escapeIcsText(input.title)}`,
+    `LOCATION:${escapeIcsText(input.location)}`,
+    `DESCRIPTION:${escapeIcsText(input.note)}`,
+    'BEGIN:VALARM',
+    'ACTION:DISPLAY',
+    `DESCRIPTION:${escapeIcsText(input.title)}`,
+    'TRIGGER:-PT15M',
+    'END:VALARM',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+  triggerBlobDownload(
+    new Blob([`${lines.map((line) => foldIcsLine(line)).join('\r\n')}\r\n`], { type: 'text/calendar;charset=utf-8' }),
+    `babylog-reminder-${input.localDate}.ics`,
+  );
+}
+
 // 按 RFC 5545 文本转义规则处理特殊字符：必须先转义反斜杠，避免二次转义后续生成的 \n / \; / \,。
 function escapeIcsText(input: string): string {
   return input

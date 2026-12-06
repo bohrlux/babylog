@@ -15,6 +15,7 @@ import (
 	"github.com/nt1r/babylog/backend/internal/database"
 	"github.com/nt1r/babylog/backend/internal/export"
 	"github.com/nt1r/babylog/backend/internal/records"
+	"github.com/nt1r/babylog/backend/internal/reminders"
 	"github.com/nt1r/babylog/backend/internal/vaccines"
 )
 
@@ -50,6 +51,7 @@ func NewRouter(opts Options) *gin.Engine {
 	dashboardSvc := dashboard.NewService(recordStore).WithClock(clock)
 	exportSvc := export.NewService(recordStore).WithClock(clock)
 	vaccineStore := vaccines.NewStore(gormDB).WithClock(clock)
+	reminderStore := reminders.NewStore(gormDB).WithClock(clock)
 
 	r := gin.New()
 	r.RedirectTrailingSlash = false
@@ -97,6 +99,7 @@ func NewRouter(opts Options) *gin.Engine {
 				{
 					recH := newRecordsHandler(recordStore, logger)
 					recH.registerRoutes(babyGroup.Group("/records"))
+					registerReminderRoutes(babyGroup.Group("/reminders"), reminderStore, logger)
 
 					dashH := newDashboardHandler(dashboardSvc, logger)
 					dashGroup := babyGroup.Group("/dashboard")

@@ -33,6 +33,7 @@ import {
   useDashboardTrendsQuery,
 } from '@/lib/dashboard';
 import { useSmartDefaultsQuery } from '@/lib/records';
+import { useRemindersQuery } from '@/lib/reminders';
 import { formatDurationMin } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useVaccinesOverviewQuery, VACCINE_OVERVIEW_STALE_MS } from '@/lib/vaccines';
@@ -119,6 +120,8 @@ function DashboardPage() {
   const summaryQuery = useDashboardSummaryQuery();
   const trendsQuery = useDashboardTrendsQuery(trendDays);
   const defaultsQuery = useSmartDefaultsQuery();
+  const remindersQuery = useRemindersQuery();
+  const dueReminders = remindersQuery.data?.pending.filter((item) => item.today || item.overdue) ?? [];
   // 与 60 秒轮询解耦：设置 5 分钟缓存，首次访问自动触发国家免疫规划懒初始化，疫苗变更后由 mutation 精确失效。
   const vaccinesQuery = useVaccinesOverviewQuery(true, VACCINE_OVERVIEW_STALE_MS);
 
@@ -139,6 +142,16 @@ function DashboardPage() {
     <div className="flex flex-col gap-5 md:gap-6">
       {/* 绘本风时光问候与宝宝名片 Hero */}
       <DashboardHero now={now} todayLabel={todayLabel} baby={baby} />
+      {dueReminders.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-care-soft p-4 text-care-soft-foreground">
+          <p className="text-sm">
+            今日与逾期待办 {dueReminders.length} 项 · {dueReminders[0]?.title}
+          </p>
+          <Button variant="outline" render={<Link to="/reminders" />} nativeButton={false}>
+            查看提醒
+          </Button>
+        </div>
+      )}
 
       {/* 条件浮现：需关注疫苗常驻提醒条 */}
       {vaccineAlert ? <DashboardVaccineBanner alert={vaccineAlert} /> : null}

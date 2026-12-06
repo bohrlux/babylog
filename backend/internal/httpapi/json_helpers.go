@@ -19,6 +19,7 @@ import (
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/export"
 	"github.com/nt1r/babylog/backend/internal/records"
+	"github.com/nt1r/babylog/backend/internal/reminders"
 	"github.com/nt1r/babylog/backend/internal/timeutil"
 	"github.com/nt1r/babylog/backend/internal/vaccines"
 )
@@ -138,8 +139,15 @@ func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 		vaccinesValErr  *vaccines.ValidationError
 		dashboardValErr *dashboard.ValidationError
 		exportValErr    *export.ValidationError
+		reminderValErr  *reminders.ValidationError
 	)
 	switch {
+	case errors.As(err, &reminderValErr):
+		c.JSON(http.StatusBadRequest, gin.H{"error": reminderValErr.Error()})
+	case errors.Is(err, reminders.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, reminders.ErrConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, auth.ErrRateLimited):
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
 	case errors.As(err, &authValErr):

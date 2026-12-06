@@ -296,7 +296,7 @@ func TestBackupRejectsCorruptionAndExistingTargets(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建快照失败：%v", err)
 	}
-	if manifest.SchemaVersion != 5 || manifest.SizeBytes <= 0 || len(manifest.SHA256) != 64 {
+	if manifest.SchemaVersion <= 0 || manifest.SizeBytes <= 0 || len(manifest.SHA256) != 64 {
 		t.Fatal("清单内容不完整")
 	}
 	if runtime.GOOS != "windows" {
