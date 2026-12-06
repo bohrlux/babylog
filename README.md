@@ -334,7 +334,7 @@ baby.example.com {
 DEPLOY_HOST=user@your-server
 ```
 
-执行 [scripts/backup.sh](./scripts/backup.sh) 即可从远程运行中的容器拉取 SQLite 数据库（含 WAL 日志），在本地合并为单文件并执行 `PRAGMA integrity_check` 后保存到 `~/Desktop/babylog-backups/`：
+执行 [scripts/backup.sh](./scripts/backup.sh) 会先在远程容器中生成一致性快照，再传输到本机并校验完整性、迁移版本和 SHA-256，保存到 `~/Desktop/babylog-backups/`。容器和本机均须使用支持 `babylog backup` 的版本；每份备份含数据库与校验清单，恢复到全新数据目录，详见[备份与恢复说明](./docs/backup-restore.md)：
 
 ```sh
 ./scripts/backup.sh
@@ -399,6 +399,8 @@ docker compose -f compose.yaml -f compose.build.yaml up -d --build
 - [x] 手机桌面 PWA 安装、浅色/深色护眼主题与移动端单手录入适配
 - [x] Docker 一键部署升级、单程序运行与本地数据备份脚本
 - [ ] 更多提醒待办（定时用药、儿保体检与自定义待办）
+
+后续开发的优先级、具体任务、依赖与验收标准见 [开发计划](./docs/development-plan.md)。
 
 ---
 

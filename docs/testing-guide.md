@@ -79,6 +79,8 @@
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardAuthOnboardingAndTimezoneGuards` | 失败/拒绝 | `summary`/`trends` 未认证 401、待改密 403、未知/跨账号 `:babyId` 404 与非法时区 400 |
 | 数据导出 | `data_export_test.go` / `TestDataExportMultiSheetXLSXAndSanitization` | 正常主流程 | 自定义/默认/366 天多 Sheet `.xlsx` 导出、空记录与头注入清洗、跨夜睡眠汇总、多宝宝隔离与公式前缀中和 |
 | 数据导出 | `data_export_test.go` / `TestDataExportAuthScopeAndQueryParamGuards` | 失败/拒绝 | 导出接口未认证 401、待强制改密 403、未知/跨用户 `:babyId` 404 与非法时区/日期/跨度/分类参数 400 |
+| 数据备份 | `data_backup_test.go` / `TestBackupConcurrentSnapshotRestoreJourney` | 跨模块主流程 | API 并发批次与 checkpoint 期间生成快照，恢复后核对档案、疫苗和记录，继续写入并重开回读 |
+| 数据备份 | `data_backup_test.go` / `TestBackupRejectsCorruptionAndExistingTargets` | 失败/拒绝 | 缺失源、已有目标、不可写父路径、取消、损坏清单与数据库、旁路日志拒绝，源库完整性保留；POSIX 权限分支待 Linux 执行 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesSeedClampingAndSevenAlertStates` | 正常主流程 | 幂等初始化 22 剂 NIP、月末 1/31→2/28 钳位、推进时钟演进 7 态提醒及 `next_focus` 优先级与同日合并 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesOptionalTemplatesCustomAndDeletion` | 正常主流程 | 默认/定制模板导入、重复 409、`flu` 阶段文案、单剂改月龄契约、删中间剂重排、整套/逐剂移出再导入及非法/404 拒绝 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesSingleDoseTransitionsAndValidation` | 正常主流程 | 单剂 `pending → scheduled → completed → pending` 清空废弃列、`recent_clinics` Top-3 去重排序与越界接种日期 400 |

@@ -113,10 +113,7 @@ func Open(dataDir string) (*DB, error) {
 // buildDSN 构造带连接级 PRAGMA 与 IMMEDIATE 事务锁的 SQLite URI，确保每次建连自动生效。
 // `_txlock=immediate` 让写事务在 BEGIN 阶段即申请写锁，配合 busy_timeout 避免读升写死锁。
 func buildDSN(dbPath string) string {
-	u := url.URL{
-		Scheme: "file",
-		Path:   filepath.ToSlash(dbPath),
-	}
+	u := sqliteFileURL(dbPath)
 	q := u.Query()
 	for _, p := range sqlitePragmas {
 		q.Add("_pragma", fmt.Sprintf("%s(%s)", p.name, p.value))
@@ -124,6 +121,15 @@ func buildDSN(dbPath string) string {
 	q.Set("_txlock", "immediate")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// sqliteFileURL 将 Windows 盘符保留在路径中，避免被 net/url 编码为 URI authority。
+func sqliteFileURL(path string) url.URL {
+	uriPath := filepath.ToSlash(path)
+	if len(uriPath) >= 3 && uriPath[1] == ':' && uriPath[2] == '/' {
+		uriPath = "/" + uriPath
+	}
+	return url.URL{Scheme: "file", Path: uriPath}
 }
 
 // verifyJournalMode 确认连接可用且 WAL 日志模式已生效。
