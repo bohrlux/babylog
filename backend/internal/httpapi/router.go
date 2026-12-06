@@ -99,6 +99,7 @@ func NewRouter(opts Options) *gin.Engine {
 				{
 					recH := newRecordsHandler(recordStore, logger)
 					recH.registerRoutes(babyGroup.Group("/records"))
+					registerSleepSessionRoutes(babyGroup.Group("/sleep-session"), recordStore, logger)
 					registerReminderRoutes(babyGroup.Group("/reminders"), reminderStore, logger)
 
 					dashH := newDashboardHandler(dashboardSvc, logger)

@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { LiveSleepCard } from '@/components/live-sleep-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { RECORD_CATEGORY_META, SLEEP_SUBTYPE_LABELS, SLEEP_SUBTYPE_OPTIONS } from '@/lib/categories';
 import type { SleepDailySummary, SleepRecord } from '@/lib/records';
@@ -38,24 +39,27 @@ function describeSleep(rec: SleepRecord): RecordRowDescriptor {
 
 function SleepPage() {
   return (
-    <RecordListPage
-      category="sleep"
-      title={META.pageTitle}
-      icon={META.icon}
-      badgeClassName={META.softClass}
-      createButtonLabel={META.createLabel}
-      subtypeTabs={SUBTYPE_TABS}
-      loadErrorFallback="无法加载睡眠记录"
-      emptyTitle="当前范围内还没有睡眠记录"
-      emptyDescription="记录入睡和醒来时间，帮你掌握宝宝的小睡间隔与夜觉节律。"
-      deleteDialogTitle="确认删除这条睡眠记录？"
-      deleteSuccessToast="睡眠记录已删除"
-      getDateKey={(rec) => getLocalDateKeyFromISO(rec.started_at)}
-      formatDailySummary={formatSleepSummary}
-      describeRow={describeSleep}
-      formatDeleteDescription={(rec) =>
-        `将删除 ${formatLocalDateTimeShort(rec.started_at)} 入睡的「${SLEEP_SUBTYPE_LABELS[rec.subtype]} · ${formatDurationMin(rec.duration_min)}」，删除后不可恢复。`
-      }
-    />
+    <>
+      <LiveSleepCard />
+      <RecordListPage
+        category="sleep"
+        title={META.pageTitle}
+        icon={META.icon}
+        badgeClassName={META.softClass}
+        createButtonLabel={META.createLabel}
+        subtypeTabs={SUBTYPE_TABS}
+        loadErrorFallback="无法加载睡眠记录"
+        emptyTitle="当前范围内还没有睡眠记录"
+        emptyDescription="记录入睡和醒来时间，帮你掌握宝宝的小睡间隔与夜觉节律。"
+        deleteDialogTitle="确认删除这条睡眠记录？"
+        deleteSuccessToast="睡眠记录已删除"
+        getDateKey={(rec) => getLocalDateKeyFromISO(rec.started_at)}
+        formatDailySummary={formatSleepSummary}
+        describeRow={describeSleep}
+        formatDeleteDescription={(rec) =>
+          `将删除 ${formatLocalDateTimeShort(rec.started_at)} 入睡的「${SLEEP_SUBTYPE_LABELS[rec.subtype]} · ${formatDurationMin(rec.duration_min)}」，删除后不可恢复。`
+        }
+      />
+    </>
   );
 }

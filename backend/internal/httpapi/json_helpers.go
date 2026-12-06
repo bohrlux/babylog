@@ -142,6 +142,8 @@ func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 		reminderValErr  *reminders.ValidationError
 	)
 	switch {
+	case errors.Is(err, records.ErrSleepSessionConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.As(err, &reminderValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": reminderValErr.Error()})
 	case errors.Is(err, reminders.ErrNotFound):
