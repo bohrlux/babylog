@@ -82,6 +82,7 @@ export function useReminderMutation() {
         invalidateBabyDomain(client, babyId, 'records');
       }
       void client.invalidateQueries({ queryKey: ['babies', babyId, 'reminders'] });
+      void client.invalidateQueries({ queryKey: ['babies', babyId, 'handoff'] });
     },
   });
 }

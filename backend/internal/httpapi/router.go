@@ -104,6 +104,7 @@ func NewRouter(opts Options) *gin.Engine {
 					registerSleepSessionRoutes(babyGroup.Group("/sleep-session"), recordStore, logger)
 					registerBreastfeedingRoutes(babyGroup.Group("/breastfeeding-session"), recordStore, logger)
 					registerReminderRoutes(babyGroup.Group("/reminders"), reminderStore, logger)
+					registerHandoff(babyGroup, recordStore, reminderStore, logger)
 
 					dashH := newDashboardHandler(dashboardSvc, logger)
 					dashGroup := babyGroup.Group("/dashboard")

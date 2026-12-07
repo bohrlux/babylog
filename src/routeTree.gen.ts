@@ -19,6 +19,7 @@ import { Route as AppCareRouteImport } from './routes/_app/care'
 import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
 import { Route as AppFeedingRouteImport } from './routes/_app/feeding'
 import { Route as AppGrowthRouteImport } from './routes/_app/growth'
+import { Route as AppHandoffRouteImport } from './routes/_app/handoff'
 import { Route as AppHealthRouteImport } from './routes/_app/health'
 import { Route as AppInsightsRouteImport } from './routes/_app/insights'
 import { Route as AppRemindersRouteImport } from './routes/_app/reminders'
@@ -76,6 +77,11 @@ const AppGrowthRoute = AppGrowthRouteImport.update({
   path: '/growth',
   getParentRoute: () => AppRoute,
 } as any)
+const AppHandoffRoute = AppHandoffRouteImport.update({
+  id: '/handoff',
+  path: '/handoff',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppHealthRoute = AppHealthRouteImport.update({
   id: '/health',
   path: '/health',
@@ -122,6 +128,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof AppDashboardRoute
   '/feeding': typeof AppFeedingRoute
   '/growth': typeof AppGrowthRoute
+  '/handoff': typeof AppHandoffRoute
   '/health': typeof AppHealthRoute
   '/insights': typeof AppInsightsRoute
   '/reminders': typeof AppRemindersRoute
@@ -140,6 +147,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof AppDashboardRoute
   '/feeding': typeof AppFeedingRoute
   '/growth': typeof AppGrowthRoute
+  '/handoff': typeof AppHandoffRoute
   '/health': typeof AppHealthRoute
   '/insights': typeof AppInsightsRoute
   '/reminders': typeof AppRemindersRoute
@@ -160,6 +168,7 @@ export interface FileRoutesById {
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/feeding': typeof AppFeedingRoute
   '/_app/growth': typeof AppGrowthRoute
+  '/_app/handoff': typeof AppHandoffRoute
   '/_app/health': typeof AppHealthRoute
   '/_app/insights': typeof AppInsightsRoute
   '/_app/reminders': typeof AppRemindersRoute
@@ -180,6 +189,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/feeding'
     | '/growth'
+    | '/handoff'
     | '/health'
     | '/insights'
     | '/reminders'
@@ -198,6 +208,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/feeding'
     | '/growth'
+    | '/handoff'
     | '/health'
     | '/insights'
     | '/reminders'
@@ -217,6 +228,7 @@ export interface FileRouteTypes {
     | '/_app/dashboard'
     | '/_app/feeding'
     | '/_app/growth'
+    | '/_app/handoff'
     | '/_app/health'
     | '/_app/insights'
     | '/_app/reminders'
@@ -307,6 +319,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppGrowthRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/handoff': {
+      id: '/_app/handoff'
+      path: '/handoff'
+      fullPath: '/handoff'
+      preLoaderRoute: typeof AppHandoffRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/health': {
       id: '/_app/health'
       path: '/health'
@@ -364,6 +383,7 @@ interface AppRouteChildren {
   AppDashboardRoute: typeof AppDashboardRoute
   AppFeedingRoute: typeof AppFeedingRoute
   AppGrowthRoute: typeof AppGrowthRoute
+  AppHandoffRoute: typeof AppHandoffRoute
   AppHealthRoute: typeof AppHealthRoute
   AppInsightsRoute: typeof AppInsightsRoute
   AppRemindersRoute: typeof AppRemindersRoute
@@ -378,6 +398,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDashboardRoute: AppDashboardRoute,
   AppFeedingRoute: AppFeedingRoute,
   AppGrowthRoute: AppGrowthRoute,
+  AppHandoffRoute: AppHandoffRoute,
   AppHealthRoute: AppHealthRoute,
   AppInsightsRoute: AppInsightsRoute,
   AppRemindersRoute: AppRemindersRoute,

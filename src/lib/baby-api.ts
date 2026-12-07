@@ -58,6 +58,7 @@ export function babyApiRequest<T>(babyId: number, subPath: string, options: Baby
 export function invalidateBabyDomain(queryClient: QueryClient, babyId: number, scope: BabyInvalidationScope): void {
   switch (scope) {
     case 'records':
+      void queryClient.invalidateQueries({ queryKey: ['babies', babyId, 'handoff'] });
       void queryClient.invalidateQueries({ queryKey: babyRecordsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyRecordDefaultsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyDashboardQueryKey(babyId) });

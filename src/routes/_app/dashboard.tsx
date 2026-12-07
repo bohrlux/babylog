@@ -144,6 +144,9 @@ function DashboardPage() {
     <div className="flex flex-col gap-5 md:gap-6">
       {/* 绘本风时光问候与宝宝名片 Hero */}
       <DashboardHero now={now} todayLabel={todayLabel} baby={baby} />
+      <Button variant="outline" render={<Link to="/handoff" />} nativeButton={false}>
+        查看照护交接摘要
+      </Button>
       <LiveSleepCard />
       <BreastfeedingTimerCard />
       {dueReminders.length > 0 && (

@@ -77,6 +77,8 @@
 | 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversPermissionMatrix` | 边界/变体 | 三角色读写/导出/计时/提醒/管理矩阵、来源回读 |
 | 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversInvitationGuards` | 失败/拒绝 | 取消、七天到期与邀请者撤权后拒绝 |
 | 记录来源 | `record_attribution_test.go` / `TestCaregiverRecordAttribution` | 跨模块主流程 | 四类记录创建/修改和计时确认来源持久化 |
+| 照护交接 | `care_handoff_test.go` / `TestCareHandoffWindow` | 正常主流程 | 12/24小时、自选开始、跨午夜起止边界、未来/类别/宝宝过滤及空窗 |
+| 照护交接 | `care_handoff_test.go` / `TestCareHandoffUpdatesAndPermissions` | 边界/变体 | 原记录修正/删除、睡眠结束、提醒完成及查看者撤权后回读 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveGuards` | 边界/变体 | 载荷冲突、跨账号/宝宝隔离、撤销后不重建、会话过期与30天期限 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveRollback` | 失败/拒绝 | 非法批次/未知字段拒绝及回执写入故障下业务事务整体回滚 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSummaryTimezoneSplitAndMedicine` | 正常主流程 | 跨 UTC 日界线喂养、跨夜睡眠切分、多条今日用药聚合与跨时区查询对比 |

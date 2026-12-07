@@ -10,6 +10,7 @@ interface NavItem {
   readonly shortTitle: string;
   readonly url:
     | '/dashboard'
+    | '/handoff'
     | '/insights'
     | '/vaccines'
     | '/feeding'
@@ -48,6 +49,7 @@ const NAV_GROUPS: readonly NavGroup[] = [
     id: 'overview',
     label: '成长概览',
     items: [
+      { id: 'handoff', title: '照护交接', shortTitle: '交接', url: '/handoff', icon: Users },
       {
         id: 'dashboard',
         title: '首页看板',

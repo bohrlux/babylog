@@ -41,6 +41,7 @@ export function useLiveSleepMutation() {
         invalidateBabyDomain(client, babyId, 'records');
       }
       await client.invalidateQueries({ queryKey: ['babies', babyId, 'live-sleep'] });
+      void client.invalidateQueries({ queryKey: ['babies', babyId, 'handoff'] });
       return result.session;
     },
   });
