@@ -192,6 +192,9 @@ func TestReliableRecordSaveGuards(t *testing.T) {
 	changed := saveInput()
 	changed["payload"].(map[string]any)["amount_ml"] = 150
 	client.require(t, "POST", path, changed, 409)
+	client.require(t, "GET", path+"?expected_user_id=999999", nil, 409)
+	client.require(t, "POST", savePath(babyID, 5)+"?expected_user_id=999999", input, 409)
+	client.require(t, "POST", savePath(babyID, 5)+"?expected_user_id=invalid", input, 400)
 	client.require(t, "GET", savePath(otherBaby, 1), nil, 404)
 	initial, updated := strings.Repeat("x", 16), strings.Repeat("y", 16)
 	client.require(t, "POST", "/api/admin/users", map[string]string{"username": "save-other", "password": initial}, 201)

@@ -2,12 +2,14 @@
  * BabyLog 轻量 PWA Service Worker：
  * 1. 严格放行 /api/* 与非 GET 请求，绝不缓存认证凭据或个人育儿业务数据；
  * 2. 仅缓存同源静态产物（/assets/*、字体、图标），提升主屏幕二次启动速度；
- * 3. 页面导航采用 Network-First，断网时返回友好中文离线提示页。
+ * 3. 主动开启暂存后准备同版本静态入口；断网导航进入本机暂存，未准备时返回中文离线提示。
  */
 
 const CACHE_PREFIX = 'babylog-static-';
 const CACHE_NAME = `${CACHE_PREFIX}__BABYLOG_SW_VERSION__`;
 const PRECACHE_URLS = ['/favicon.svg', '/apple-touch-icon.png', '/pwa-192x192.png'];
+const OFFLINE_ASSETS = "__BABYLOG_OFFLINE_ASSETS__";
+const OFFLINE_SHELL = '/offline-shell';
 
 const OFFLINE_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -88,6 +90,23 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('message', (event) => {
+  if (event.data?.type === 'PREPARE_OFFLINE') {
+    event.waitUntil((async () => {
+      try {
+        if (!Array.isArray(OFFLINE_ASSETS)) throw new Error('静态清单未构建');
+        const cache = await caches.open(CACHE_NAME);
+        await cache.addAll(OFFLINE_ASSETS);
+        const shell = await fetch('/offline', { cache: 'reload' });
+        if (!shell.ok || !shell.headers.get('Content-Type')?.includes('text/html')) throw new Error('入口不可用');
+        const shellText = await shell.clone().text();
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(shellText));
+        const version = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, 12);
+        if (CACHE_NAME !== `${CACHE_PREFIX}${version}`) throw new Error('页面版本已更新，请先刷新');
+        await cache.put(OFFLINE_SHELL, shell);
+        event.ports[0]?.postMessage({ ok: true });
+      } catch { event.ports[0]?.postMessage({ ok: false }); }
+    })());
+  }
   if (event.data && event.data.type === 'SKIP_WAITING') {
     self.skipWaiting();
   }
@@ -116,11 +135,18 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request).catch(
-        () =>
+        async () => {
+          const shell = await (await caches.open(CACHE_NAME)).match(OFFLINE_SHELL);
+          if (shell) {
+            if (url.pathname === '/offline') return shell;
+            return Response.redirect(new URL('/offline', self.location.origin).href, 302);
+          }
+          return (
           new Response(OFFLINE_HTML, {
             status: 503,
             headers: { 'Content-Type': 'text/html; charset=utf-8' },
-          }),
+          }));
+        },
       ),
     );
     return;

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
@@ -35,7 +35,12 @@ function swVersionPlugin(): Plugin {
         throw new Error('dist/sw.js 缺少 __BABYLOG_SW_VERSION__ 版本占位符');
       }
       const versionHash = createHash('sha256').update(indexHtml).digest('hex').slice(0, 12);
-      const stamped = content.replaceAll('__BABYLOG_SW_VERSION__', versionHash);
+      const assets = (await readdir(resolve(outDir, 'assets')))
+        .filter((file) => /\.(js|css|woff2?)$/.test(file))
+        .map((file) => `/assets/${file}`);
+      const stamped = content
+        .replaceAll('__BABYLOG_SW_VERSION__', versionHash)
+        .replace('"__BABYLOG_OFFLINE_ASSETS__"', JSON.stringify(assets));
       await writeFile(swPath, stamped, 'utf8');
     },
   };

@@ -123,6 +123,7 @@ async function queryReceipt<T>(item: PendingSave): Promise<SaveReceipt<T> | null
   if (item.recordId !== undefined) throw new Error('上次编辑结果待确认，请先查看原记录；编辑不会自动重发。');
   try {
     const result = await babyApiRequest<SaveReceipt<T>>(item.babyId, `/records/operations/${item.id}`, {
+      query: { expected_user_id: item.userId },
       signal: AbortSignal.timeout(20_000),
     });
     requireSameAccount(item.userId);
@@ -147,6 +148,7 @@ async function send<T>(item: PendingSave, firstAttempt = false): Promise<SaveRec
     const receipt =
       item.recordId === undefined
         ? await babyApiRequest<SaveReceipt<T>>(item.babyId, `/records/operations/${item.id}`, {
+            query: { expected_user_id: item.userId },
             method: 'POST',
             body: { category: item.category, payload: item.payload },
             signal: AbortSignal.timeout(20_000),

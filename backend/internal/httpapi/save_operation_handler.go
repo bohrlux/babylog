@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"github.com/nt1r/babylog/backend/internal/records"
@@ -13,6 +14,17 @@ func (h *recordsHandler) saveOperation(c *gin.Context) {
 	user, ok := mustAuthUser(c)
 	if !ok {
 		return
+	}
+	if expected, present := c.GetQuery("expected_user_id"); present {
+		id, err := strconv.ParseInt(expected, 10, 64)
+		if err != nil || id <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "预期账号无效"})
+			return
+		}
+		if id != user.ID {
+			c.JSON(http.StatusConflict, gin.H{"error": "账号已切换，请返回原账号继续同步", "code": "ACCOUNT_CHANGED"})
+			return
+		}
 	}
 	babyID, ok := mustBabyID(c)
 	if !ok {

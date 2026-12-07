@@ -57,7 +57,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           return get().user;
         }
         const prevUser = get().user;
-        if (prevUser && (!user || prevUser.id !== user.id)) {
+        if (!user || (prevUser && prevUser.id !== user.id)) {
           resetClientSessionState();
         }
         set({ user, initialized: true, restoring: false, restoreFailed: false, restoreError: '' });

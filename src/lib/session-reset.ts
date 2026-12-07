@@ -1,3 +1,4 @@
+import { lockOfflineQueue } from '@/lib/offline-access';
 import { queryClient } from '@/lib/query-client';
 import { useBabyStore } from '@/stores/baby';
 import { useOverlayStore } from '@/stores/overlays';
@@ -8,6 +9,7 @@ import { useOverlayStore } from '@/stores/overlays';
  * 用于退出登录、401 会话失效与同设备切换账号时阻断跨用户数据残留。
  */
 export function resetClientSessionState(): void {
+  lockOfflineQueue();
   queryClient.clear();
   useOverlayStore.getState().resetAll();
   useBabyStore.getState().reset();

@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { SettingsAccountSection } from '@/components/settings/account-security-section';
 import { SettingsAppearanceSection } from '@/components/settings/appearance-section';
 import { SettingsBabySection } from '@/components/settings/baby-profile-section';
+import { SettingsOfflineSection } from '@/components/settings/offline-section';
 import { SettingsPwaInstallSection } from '@/components/settings/pwa-install-section';
 
 export const Route = createFileRoute('/_app/settings')({
@@ -15,6 +16,7 @@ function SettingsPage() {
       <SettingsBabySection />
       <SettingsAppearanceSection />
       <SettingsPwaInstallSection />
+      <SettingsOfflineSection />
       <SettingsAccountSection />
     </div>
   );

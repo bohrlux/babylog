@@ -1,4 +1,4 @@
-import { createFileRoute, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { AlertCircle, LockKeyhole, RotateCw, UserRound } from 'lucide-react';
 import { type FormEvent, useEffect, useState } from 'react';
 import { ThemeSwitcher } from '@/components/app-shell/theme-switcher';
@@ -275,6 +275,9 @@ function LoginPage() {
       </main>
 
       <footer className="flex justify-center pt-4 text-xs text-muted-foreground/80">
+        <Link to="/offline" className="mr-4 underline">
+          已开启的本机暂存
+        </Link>
         <span>BabyLog · 温暖陪伴每一天</span>
       </footer>
     </div>
