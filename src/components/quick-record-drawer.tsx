@@ -23,6 +23,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
+import { useDraftUnloadGuard } from '@/hooks/use-draft-unload-guard';
 import { useActiveBaby } from '@/lib/baby';
 import { RECORD_CATEGORIES, RECORD_CATEGORY_META } from '@/lib/categories';
 import { resolveFeedingPresets } from '@/lib/record-codecs';
@@ -33,6 +34,8 @@ import { useOverlayStore } from '@/stores/overlays';
 /** 四类日常记录统一快捷录入与编辑抽屉（含智能默认值双守卫与提交中防误关保护）。 */
 export function QuickRecordDrawer() {
   const open = useOverlayStore((state) => state.active === 'quick-record');
+  useDraftUnloadGuard(open);
+  const submitLock = useRef(false);
   const intent = useOverlayStore((state) => state.quickRecordIntent);
   const closeOverlay = useOverlayStore((state) => state.close);
   const openBatchRecord = useOverlayStore((state) => state.openBatchRecord);
@@ -89,7 +92,7 @@ export function QuickRecordDrawer() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saveMutation.isPending) return;
+    if (submitLock.current || saveMutation.isPending) return;
 
     setFormError('');
     const built = buildQuickRecordSubmission(draft, intent);
@@ -98,12 +101,15 @@ export function QuickRecordDrawer() {
       return;
     }
 
+    submitLock.current = true;
     try {
       await saveMutation.mutateAsync(built.request);
       toast.success(built.toastTitle, built.toastDescription);
       closeOverlay('quick-record');
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : '保存失败，请稍后重试');
+    } finally {
+      submitLock.current = false;
     }
   }
 

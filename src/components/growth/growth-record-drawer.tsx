@@ -1,5 +1,5 @@
 import { AlertCircle, Ruler } from 'lucide-react';
-import { type FormEvent, useEffect, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { EntityDrawer } from '@/components/entity-drawer';
 import {
   buildDynamicTeethPresets,
@@ -16,6 +16,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
+import { useDraftUnloadGuard } from '@/hooks/use-draft-unload-guard';
 import { useActiveBaby } from '@/lib/baby';
 import { GROWTH_SUBTYPE_OPTIONS } from '@/lib/categories';
 import { useGrowthSummaryQuery } from '@/lib/growth';
@@ -26,6 +27,8 @@ import { useOverlayStore } from '@/stores/overlays';
 /** 生长发育专属录入抽屉（体格测量 / 长牙），日期精度简化为按日选择。 */
 export function GrowthRecordDrawer() {
   const open = useOverlayStore((state) => state.active === 'growth-record');
+  useDraftUnloadGuard(open);
+  const submitLock = useRef(false);
   const intent = useOverlayStore((state) => state.growthRecordIntent);
   const closeOverlay = useOverlayStore((state) => state.close);
   const { babies, activeBaby } = useActiveBaby();
@@ -66,7 +69,7 @@ export function GrowthRecordDrawer() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saveMutation.isPending) return;
+    if (submitLock.current || saveMutation.isPending) return;
 
     setFormError('');
     const built = validateAndBuildGrowthSubmission(form, intent, new Date());
@@ -75,12 +78,15 @@ export function GrowthRecordDrawer() {
       return;
     }
 
+    submitLock.current = true;
     try {
       await saveMutation.mutateAsync(built.request);
       toast.success(built.toastTitle, built.toastDescription);
       closeOverlay('growth-record');
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : '保存失败，请稍后重试');
+    } finally {
+      submitLock.current = false;
     }
   }
 

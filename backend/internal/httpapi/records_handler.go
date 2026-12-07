@@ -119,6 +119,8 @@ func registerRecordRoutes[Rec any, In any, Sum any](
 // registerRoutes 挂载智能默认值、批量补录及四类日常记录的标准 CRUD 路由。
 // 传入的 `h.recordStore.ListFeeding` 等属于 Go 的“方法值”（Method Value），已自动绑定接收者实例，无需再套匿名闭包。
 func (h *recordsHandler) registerRoutes(group *gin.RouterGroup) {
+	group.GET("/operations/:operationId", h.saveOperation)
+	group.POST("/operations/:operationId", h.saveOperation)
 	group.GET("/defaults", h.getDefaults)
 	group.POST("/batch", h.batchCreate)
 

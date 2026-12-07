@@ -72,6 +72,9 @@
 | 日常记录 | `daily_records_test.go` / `TestRecordsAuthOnboardingAndQueryParamGuards` | 失败/拒绝 | 未认证 401、未知/跨宝宝与跨账号 `:babyId` 404、非法列表查询参数/`:id` 400 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsFutureClockSkewAndInvalidPayloads` | 失败/拒绝 | 四大品类 POST/PUT 超前 5 分钟未来时间与非法载荷全部 400 零脏写 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsBatchCreateValidationRollbackAndAuthGuards` | 失败/拒绝 | 批量补录鉴权/强制改密/跨宝宝隔离、空批与超限拒绝及混合非法项整事务回滚零脏写 |
+| 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveReconcile` | 正常主流程 | 响应丢失、并发去重、批量/睡眠/健康回读与数据库重开后的原回执 |
+| 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveGuards` | 边界/变体 | 载荷冲突、跨账号/宝宝隔离、撤销后不重建、会话过期与30天期限 |
+| 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveRollback` | 失败/拒绝 | 非法批次/未知字段拒绝及回执写入故障下业务事务整体回滚 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSummaryTimezoneSplitAndMedicine` | 正常主流程 | 跨 UTC 日界线喂养、跨夜睡眠切分、多条今日用药聚合与跨时区查询对比 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSevenDayTrendsAndCareRhythm` | 正常主流程 | 7 日连续趋势空日零填充、跨夜双日切分、瓶喂与亲喂分列、5 时段全覆盖、窗口起点与 `days=1/14/90` 边界校验 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardMultiDimensionTrendsAndPeriodSummary` | 正常主流程 | 30 日多维趋势拆解（喂养/睡眠昼夜/排泄/体温用药）与周期洞察摘要（侧别均衡、辅食接受度、睡眠连续性、便便关注与空窗冷启动） |

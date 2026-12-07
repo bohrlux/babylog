@@ -25,6 +25,7 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
+import { useDraftUnloadGuard } from '@/hooks/use-draft-unload-guard';
 import { useActiveBaby } from '@/lib/baby';
 import { FEEDING_BOUNDS, resolveFeedingPresets } from '@/lib/record-codecs';
 import {
@@ -44,6 +45,7 @@ import { hasNestedOverlay, useOverlayStore } from '@/stores/overlays';
  */
 export function BatchRecordDrawer() {
   const open = useOverlayStore((state) => state.active === 'batch-record');
+  useDraftUnloadGuard(open);
   const closeOverlay = useOverlayStore((state) => state.close);
   const { babies, activeBaby } = useActiveBaby();
 

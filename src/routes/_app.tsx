@@ -3,6 +3,7 @@ import { AlertCircle, RotateCw } from 'lucide-react';
 import { Fragment, useEffect } from 'react';
 import { AppShell } from '@/components/app-shell';
 import { BabyRefreshStatus } from '@/components/baby-refresh-status';
+import { PendingSaveNotice } from '@/components/record-save/pending-save-notice';
 import { Button } from '@/components/ui/button';
 import { Empty, EmptyActions, EmptyDescription, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -101,6 +102,7 @@ function AuthenticatedLayout() {
     <AppShell>
       <Fragment key={routeScopeKey}>
         {!accountRoute && activeBabyId !== null && <BabyRefreshStatus babyId={activeBabyId} />}
+        {!accountRoute && activeBabyId !== null && <PendingSaveNotice babyId={activeBabyId} />}
         <Outlet />
       </Fragment>
     </AppShell>

@@ -3,6 +3,7 @@ import { useActiveBabyId } from '@/lib/baby';
 import { babyApiRequest, invalidateBabyDomain, useBabyMutation, useBabyQuery } from '@/lib/baby-api';
 import type { RecordCategory } from '@/lib/categories';
 import { ApiError } from '@/lib/http';
+import { protectedSave } from '@/lib/pending-save';
 import { babyRecordDefaultsQueryKey, babyRecordsQueryKey } from '@/lib/query-client';
 
 export type RecordRange = 'today' | '7d' | '30d' | 'all';
@@ -303,12 +304,7 @@ async function fetchRecordList<C extends RecordCategory>(
 }
 
 async function saveRecord(babyId: number, req: SaveRecordRequest): Promise<RecordOf<RecordCategory>> {
-  const subPath = req.id !== undefined ? `/records/${req.category}/${req.id}` : `/records/${req.category}`;
-  const method = req.id !== undefined ? 'PUT' : 'POST';
-  const res = await babyApiRequest<{ record: RecordOf<RecordCategory> }>(babyId, subPath, {
-    method,
-    body: req.payload,
-  });
+  const res = await protectedSave<{ record: RecordOf<RecordCategory> }>(babyId, req.category, req.payload, req.id);
   return res.record;
 }
 
@@ -389,6 +385,7 @@ export function useGrowthChartQuery() {
 
 export function useSaveRecordMutation() {
   return useBabyMutation({
+    networkMode: 'always',
     mutationFn: (babyId, req: SaveRecordRequest) => saveRecord(babyId, req),
     invalidate: 'records',
   });
@@ -405,8 +402,9 @@ export function useDeleteRecordMutation() {
 /** 单事务批量创建喂养与护理记录，成功后统一刷新列表、智能默认值与首页看板缓存。 */
 export function useBatchCreateRecordsMutation() {
   return useBabyMutation({
+    networkMode: 'always',
     mutationFn: (babyId, input: BatchCreateRecordsInput) =>
-      babyApiRequest<BatchCreateRecordsResult>(babyId, '/records/batch', { method: 'POST', body: input }),
+      protectedSave<BatchCreateRecordsResult>(babyId, 'batch', input),
     invalidate: 'records',
   });
 }

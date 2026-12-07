@@ -123,10 +123,13 @@ export function useBabyQuery<TQueryFnData, TData = TQueryFnData>(options: {
 export function useBabyMutation<TData, TVariables>(options: {
   readonly mutationFn: (babyId: number, variables: TVariables, queryClient: QueryClient) => Promise<TData>;
   readonly invalidate?: BabyInvalidationScope;
+  readonly networkMode?: 'always';
 }) {
   const queryClient = useQueryClient();
   const activeBabyId = useBabyStore((state) => state.activeBabyId);
   return useMutation({
+    networkMode: options.networkMode,
+    retry: false,
     mutationFn: async (variables: TVariables) => {
       const targetBabyId = activeBabyId ?? useBabyStore.getState().activeBabyId;
       if (targetBabyId === null) {
