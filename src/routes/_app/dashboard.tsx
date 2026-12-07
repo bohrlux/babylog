@@ -4,6 +4,7 @@ import { zhCN } from 'date-fns/locale';
 import { AlertCircle, ArrowUpRight, ClipboardList, PlusIcon, RotateCw, Zap } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts';
+import { BreastfeedingTimerCard } from '@/components/breastfeeding/timer-card';
 import { CareRhythmBarChart, ChartCard, ChartTooltipCard, ChartTooltipRow } from '@/components/chart-card';
 import { DashboardHero } from '@/components/dashboard/dashboard-hero';
 import {
@@ -144,6 +145,7 @@ function DashboardPage() {
       {/* 绘本风时光问候与宝宝名片 Hero */}
       <DashboardHero now={now} todayLabel={todayLabel} baby={baby} />
       <LiveSleepCard />
+      <BreastfeedingTimerCard />
       {dueReminders.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-care-soft p-4 text-care-soft-foreground">
           <p className="text-sm">

@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { ClipboardList } from 'lucide-react';
+import { BreastfeedingTimerCard } from '@/components/breastfeeding/timer-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { Button } from '@/components/ui/button';
 import { FEEDING_SUBTYPE_LABELS, RECORD_CATEGORY_META } from '@/lib/categories';
@@ -55,31 +56,39 @@ function describeFeeding(rec: FeedingRecord): RecordRowDescriptor {
 
 function FeedingPage() {
   return (
-    <RecordListPage
-      category="feeding"
-      title={META.pageTitle}
-      icon={META.icon}
-      badgeClassName={META.softClass}
-      createButtonLabel={META.createLabel}
-      secondaryHeaderAction={
-        <Button type="button" variant="outline" size="sm" onClick={() => useOverlayStore.getState().openBatchRecord()}>
-          <ClipboardList className="size-4" />
-          批量补录
-        </Button>
-      }
-      subtypeTabs={SUBTYPE_TABS}
-      loadErrorFallback="无法加载喂养记录"
-      emptyTitle="当前范围内还没有喂养记录"
-      emptyDescription="记下宝宝的一顿奶或辅食，这里会按天自动汇总。"
-      deleteDialogTitle="确认删除这条喂养记录？"
-      deleteSuccessToast="喂养记录已删除"
-      getDateKey={(rec) => getLocalDateKeyFromISO(rec.recorded_at)}
-      formatDailySummary={formatFeedingSummary}
-      describeRow={describeFeeding}
-      formatDeleteDescription={(rec) => {
-        const info = describeFeeding(rec);
-        return `将删除 ${formatLocalDateTimeShort(rec.recorded_at)} 的「${info.badge} · ${info.title}」，删除后不可恢复。`;
-      }}
-    />
+    <>
+      <BreastfeedingTimerCard />
+      <RecordListPage
+        category="feeding"
+        title={META.pageTitle}
+        icon={META.icon}
+        badgeClassName={META.softClass}
+        createButtonLabel={META.createLabel}
+        secondaryHeaderAction={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => useOverlayStore.getState().openBatchRecord()}
+          >
+            <ClipboardList className="size-4" />
+            批量补录
+          </Button>
+        }
+        subtypeTabs={SUBTYPE_TABS}
+        loadErrorFallback="无法加载喂养记录"
+        emptyTitle="当前范围内还没有喂养记录"
+        emptyDescription="记下宝宝的一顿奶或辅食，这里会按天自动汇总。"
+        deleteDialogTitle="确认删除这条喂养记录？"
+        deleteSuccessToast="喂养记录已删除"
+        getDateKey={(rec) => getLocalDateKeyFromISO(rec.recorded_at)}
+        formatDailySummary={formatFeedingSummary}
+        describeRow={describeFeeding}
+        formatDeleteDescription={(rec) => {
+          const info = describeFeeding(rec);
+          return `将删除 ${formatLocalDateTimeShort(rec.recorded_at)} 的「${info.badge} · ${info.title}」，删除后不可恢复。`;
+        }}
+      />
+    </>
   );
 }

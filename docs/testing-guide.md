@@ -87,6 +87,8 @@
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersMedicineJourney` | 正常主流程 | 计划修订、暂停恢复、并发只记一次用药、无效用药回滚、历史与删除后重试不重建 |
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersIsolationAndResume` | 边界/变体 | 体检实际完成、未来时间/日程拒绝、跨账号读写处理隔离、暂停 60 天后有界恢复 |
 | 睡眠计时 | `live_sleep_test.go` / `TestLiveSleepLifecycle` | 跨模块主流程 | 唯一进行中、重开恢复、修正冲突、无效及超 24 小时结束拒绝、双设备并发完成一次、跨午夜小计及取消无记录 |
+| 亲喂计时 | `live_breastfeeding_test.go` / `TestLiveBreastfeedingLifecycle` | 跨模块主流程 | 左右分段、暂停重开恢复、版本/跨宝宝保护、并发结束一次、总时长与侧别/默认值回读、删除后不重建 |
+| 亲喂计时 | `live_breastfeeding_test.go` / `TestLiveBreastfeedingCancellation` | 失败/拒绝 | 非法分钟拒绝保留原计时、取消不生成记录 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesSeedClampingAndSevenAlertStates` | 正常主流程 | 幂等初始化 22 剂 NIP、月末 1/31→2/28 钳位、推进时钟演进 7 态提醒及 `next_focus` 优先级与同日合并 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesOptionalTemplatesCustomAndDeletion` | 正常主流程 | 默认/定制模板导入、重复 409、`flu` 阶段文案、单剂改月龄契约、删中间剂重排、整套/逐剂移出再导入及非法/404 拒绝 |
 | 疫苗管理 | `vaccine_management_test.go` / `TestVaccinesSingleDoseTransitionsAndValidation` | 正常主流程 | 单剂 `pending → scheduled → completed → pending` 清空废弃列、`recent_clinics` Top-3 去重排序与越界接种日期 400 |
