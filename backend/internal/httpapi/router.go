@@ -91,12 +91,14 @@ func NewRouter(opts Options) *gin.Engine {
 				babyH := newBabyHandler(babyStore, logger)
 				ready.GET("/babies", babyH.listProfiles)
 				ready.POST("/babies", babyH.createProfile)
-				ready.PUT("/babies/:babyId", babyH.updateProfile)
-				ready.DELETE("/babies/:babyId", babyH.deleteProfile)
+				registerInvitationInbox(ready, babyStore, logger)
 
 				// 宝宝作用域业务路由组：统一按 (babyId, user.ID) 校验归属，未命中返回 404 防枚举。
 				babyGroup := ready.Group("/babies/:babyId", requireBabyOwnershipMiddleware(babyStore, logger))
 				{
+					babyGroup.PUT("", babyH.updateProfile)
+					babyGroup.DELETE("", babyH.deleteProfile)
+					registerCaregiverRoutes(babyGroup, babyStore, logger)
 					recH := newRecordsHandler(recordStore, logger)
 					recH.registerRoutes(babyGroup.Group("/records"))
 					registerSleepSessionRoutes(babyGroup.Group("/sleep-session"), recordStore, logger)

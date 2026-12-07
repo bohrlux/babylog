@@ -21,6 +21,7 @@ import (
 // standardInterfaceMethods 为 Go 标准库、GORM 与 HTTP 接口约定的常见方法名，
 // 可能经由接口动态派发或反射调用，不计入静态未引用误报。
 var standardInterfaceMethods = map[string]bool{
+	"BeforeCreate":  true, // GORM在创建事务内通过钩子接口动态派发。
 	"Close":         true,
 	"Error":         true,
 	"MarshalJSON":   true,
@@ -72,9 +73,9 @@ type brokenDocLink struct {
 }
 
 type scanResult struct {
-	deadExports     []exportedDecl
-	internalOnly    []exportedDecl
-	brokenDocLinks  []brokenDocLink
+	deadExports    []exportedDecl
+	internalOnly   []exportedDecl
+	brokenDocLinks []brokenDocLink
 }
 
 func receiverTypeName(expr ast.Expr) string {

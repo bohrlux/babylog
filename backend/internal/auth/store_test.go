@@ -3,8 +3,10 @@ package auth_test
 import (
 	"context"
 	"errors"
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +19,7 @@ import (
 
 func openTestStore(t *testing.T) (*auth.Store, *gorm.DB, string) {
 	t.Helper()
-	dataDir := filepath.Join(t.TempDir(), "data")
+	dataDir := filepath.Join(testutil.TempDir(t), "data")
 	db, err := database.Open(dataDir)
 	if err != nil {
 		t.Fatalf("open database: %v", err)
@@ -76,7 +78,7 @@ func TestStoreInfrastructureAndLegacyCompat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat dataDir: %v", err)
 		}
-		if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+		if perm := dirInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o700 {
 			t.Errorf("expected data dir perm 0700, got %04o", perm)
 		}
 
@@ -84,7 +86,7 @@ func TestStoreInfrastructureAndLegacyCompat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat db file: %v", err)
 		}
-		if perm := dbInfo.Mode().Perm(); perm != 0o600 {
+		if perm := dbInfo.Mode().Perm(); runtime.GOOS != "windows" && perm != 0o600 {
 			t.Errorf("expected db file perm 0600, got %04o", perm)
 		}
 

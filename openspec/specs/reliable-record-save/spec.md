@@ -3,6 +3,8 @@
 ## Purpose
 Provide durable creation receipts and explicit recovery from uncertain submissions.
 
+Compatibility: legacy POST `/api/babies/:babyId/records/{feeding,sleep,care,health,batch}` endpoints remain supported for existing clients and integrations. The current web application uses durable operations for creation; legacy endpoints retain their existing validation and role checks without operation deduplication.
+
 ## Requirements
 
 ### Requirement: Durable record save operations

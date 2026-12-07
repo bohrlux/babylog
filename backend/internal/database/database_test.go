@@ -1,10 +1,16 @@
 package database_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"github.com/nt1r/babylog/backend/internal/testutil"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/glebarez/sqlite"
 	"github.com/pressly/goose/v3"
@@ -13,11 +19,13 @@ import (
 
 	"github.com/nt1r/babylog/backend/internal/database"
 	"github.com/nt1r/babylog/backend/internal/database/migrations"
+	"github.com/nt1r/babylog/backend/internal/httpapi"
+	"github.com/nt1r/babylog/backend/internal/records"
 )
 
 func TestMultiUserMigrationAndSingleAdminConstraint(t *testing.T) {
 	t.Run("空库升级至v5后外键启用且部分唯一索引拒绝第二个管理员", func(t *testing.T) {
-		dataDir := filepath.Join(t.TempDir(), "empty-data")
+		dataDir := filepath.Join(testutil.TempDir(t), "empty-data")
 		db, err := database.Open(dataDir)
 		if err != nil {
 			t.Fatalf("打开空库并执行迁移失败: %v", err)
@@ -45,7 +53,7 @@ func TestMultiUserMigrationAndSingleAdminConstraint(t *testing.T) {
 	})
 
 	t.Run("存量v4数据库无损升级至v5并保留会话宝宝与五张子表外键完整", func(t *testing.T) {
-		dataDir := filepath.Join(t.TempDir(), "legacy-v4")
+		dataDir := filepath.Join(testutil.TempDir(t), "legacy-v4")
 		dbPath := filepath.Join(dataDir, database.DatabaseFileName)
 
 		if err := initV4Database(t, dataDir, dbPath); err != nil {
@@ -115,6 +123,28 @@ func TestMultiUserMigrationAndSingleAdminConstraint(t *testing.T) {
 			if cnt != 1 {
 				t.Fatalf("期望子表 %s 保留 1 条记录，实际为 %d", tbl, cnt)
 			}
+		}
+		// 旧库迁移只新增可空来源字段，不推断历史创建人；实际API编辑仅补入已认证修改人。
+		var old records.FeedingRecord
+		if err := db.Gorm().First(&old).Error; err != nil || old.CreatedBy != nil || old.UpdatedBy != nil {
+			t.Fatal("旧记录被虚构来源")
+		}
+		router := httpapi.NewRouter(httpapi.Options{DB: db, Clock: func() time.Time { return time.Date(2026, 11, 25, 1, 0, 0, 0, time.UTC) }})
+		body := bytes.NewBufferString(`{"subtype":"formula","amount_ml":130,"recorded_at":"2026-11-20T01:00:00Z","note":"迁移后修正"}`)
+		req := httptest.NewRequest("PUT", "/api/babies/1/records/feeding/1", body)
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: "babylog_session", Value: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"})
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, req)
+		var edited struct {
+			Record records.FeedingRecord `json:"record"`
+		}
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &edited) != nil || edited.Record.CreatedBy != nil || edited.Record.UpdatedBy == nil || *edited.Record.UpdatedBy != "LegacyAdmin" {
+			t.Fatalf("历史记录API修正归属错误，状态%d", response.Code)
+		}
+		var persisted records.FeedingRecord
+		if err := db.Gorm().First(&persisted, 1).Error; err != nil || persisted.CreatedBy != nil || persisted.UpdatedBy == nil {
+			t.Fatal("历史修改来源未持久化")
 		}
 	})
 }

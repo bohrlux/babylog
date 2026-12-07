@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate, useNavigate } from '@tanstack/react-router';
+import { createFileRoute, Link, Navigate, useNavigate } from '@tanstack/react-router';
 import { AlertCircle, Baby } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { ThemeSwitcher } from '@/components/app-shell/theme-switcher';
@@ -133,6 +133,9 @@ function OnboardingPage() {
           </CardHeader>
 
           <CardContent className="p-0">
+            <Link to="/settings" className="mb-4 block text-sm text-primary underline">
+              已有照护邀请？前往设置接受
+            </Link>
             <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
               <BabyProfileFormFields
                 idPrefix="baby"

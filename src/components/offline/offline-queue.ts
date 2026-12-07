@@ -215,11 +215,13 @@ export async function syncOfflineQueue(): Promise<void> {
       try {
         await authenticatedUser(profile.userId);
         assertUnlocked(profile.userId);
-        const accessible = await apiRequest<{ babies: { id: number }[] }>('/api/babies', {
+        const accessible = await apiRequest<{ babies: { id: number; access_role: string }[] }>('/api/babies', {
           signal: AbortSignal.timeout(15_000),
         });
         if (!accessible.babies.some((b) => b.id === entry.babyId))
           throw new ApiError(403, '此宝宝已不可访问，停止同步此条记录。');
+        if (accessible.babies.find((b) => b.id === entry.babyId)?.access_role === 'viewer')
+          throw new ApiError(403, '当前仅可查看，已停止同步此条记录。');
         assertUnlocked(profile.userId);
         const path = `/records/operations/${entry.id}`;
         const query = { expected_user_id: profile.userId };

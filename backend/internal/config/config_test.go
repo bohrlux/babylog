@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"path/filepath"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 func TestLoadDefaultsAndValidation(t *testing.T) {
 	t.Run("未设置环境变量时采用默认配置", func(t *testing.T) {
-		workDir := t.TempDir()
+		workDir := testutil.TempDir(t)
 		t.Setenv("HOST", "")
 		t.Setenv("BABYLOG_DATA_DIR", "")
 		t.Setenv("BABYLOG_DIST_DIR", "")
@@ -53,7 +54,7 @@ func TestLoadDefaultsAndValidation(t *testing.T) {
 
 	// 跨目录脚本通过 BABYLOG_WORK_DIR 透传调用方目录作为相对路径基准。
 	t.Run("相对路径按BABYLOG_WORK_DIR解析", func(t *testing.T) {
-		workDir := t.TempDir()
+		workDir := testutil.TempDir(t)
 		t.Setenv("BABYLOG_WORK_DIR", workDir)
 		t.Setenv("BABYLOG_DATA_DIR", "./custom-data")
 		t.Setenv("BABYLOG_DIST_DIR", "./custom-dist")

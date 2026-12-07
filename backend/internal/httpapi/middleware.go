@@ -12,6 +12,7 @@ import (
 
 	"github.com/nt1r/babylog/backend/internal/auth"
 	"github.com/nt1r/babylog/backend/internal/baby"
+	"github.com/nt1r/babylog/backend/internal/records"
 )
 
 const (
@@ -97,6 +98,8 @@ func requireAdminMiddleware() gin.HandlerFunc {
 // 目标不存在或属于其他用户时统一返回 HTTP 404 防 ID 枚举；校验通过后注入 [*baby.Profile]。
 func requireBabyOwnershipMiddleware(babyStore *baby.Store, logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		release := babyStore.LockAccess()
+		defer release()
 		user, ok := mustAuthUser(c)
 		if !ok {
 			c.Abort()
@@ -108,16 +111,28 @@ func requireBabyOwnershipMiddleware(babyStore *baby.Store, logger *slog.Logger) 
 			return
 		}
 		profile, err := babyStore.GetByIDForUser(c.Request.Context(), user.ID, babyID)
+		if c.Request.Method == http.MethodPut && c.FullPath() == "/api/babies/:babyId" {
+			if _, ok := parseTimezoneQuery(c); !ok {
+				c.Abort()
+				return
+			}
+		}
 		if err != nil {
 			logger.Error("requireBabyOwnership failed", "error", err)
 			c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "服务器暂时无法处理请求"})
 			return
 		}
 		if profile == nil {
-			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": baby.ErrNotFound.Error()})
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": baby.ErrNotFound.Error(), "code": "BABY_ACCESS_LOST"})
 			return
 		}
 		c.Set(ctxBabyProfileKey, profile)
+		suffix := strings.TrimPrefix(c.FullPath(), "/api/babies/:babyId")
+		if !baby.AllowsAction(profile.AccessRole, c.Request.Method, suffix) {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "当前为仅查看或管理权限不足，请联系宝宝管理者", "code": "BABY_READ_ONLY"})
+			return
+		}
+		c.Request = c.Request.WithContext(records.WithActor(c.Request.Context(), user.ID, user.Username))
 		c.Next()
 	}
 }

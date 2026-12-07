@@ -2,6 +2,7 @@ package vaccines_test
 
 import (
 	"context"
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"path/filepath"
 	"testing"
 	"time"
@@ -22,7 +23,7 @@ func TestStoreSamplesClockOncePerRequest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load shanghai: %v", err)
 	}
-	db, err := database.Open(filepath.Join(t.TempDir(), "data"))
+	db, err := database.Open(filepath.Join(testutil.TempDir(t), "data"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

@@ -34,6 +34,7 @@ import { useOverlayStore } from '@/stores/overlays';
 export function SettingsBabySection() {
   const navigate = useNavigate();
   const { babies, activeBaby: baby, selectBaby } = useActiveBaby();
+  const canManage = baby?.access_role === 'owner' || baby?.access_role === 'manager';
   const openAddBaby = useOverlayStore((state) => state.openAddBaby);
   const updateBaby = useUpdateBabyMutation();
   const deleteBaby = useDeleteBabyMutation();
@@ -78,7 +79,7 @@ export function SettingsBabySection() {
 
   async function handleSaveBaby(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!baby || updateBaby.isPending) return;
+    if (!baby || !canManage || updateBaby.isPending) return;
 
     const { payload, errors } = validateBabyProfileForm({ ...draft, todayStr });
     if (!payload) {
@@ -201,7 +202,7 @@ export function SettingsBabySection() {
                 draft={draft}
                 errors={fieldErrors}
                 todayStr={todayStr}
-                disabled={updateBaby.isPending}
+                disabled={updateBaby.isPending || !canManage}
                 layout="grid"
                 genderStyle="chips"
                 nicknameLabel="宝宝昵称"
@@ -231,7 +232,7 @@ export function SettingsBabySection() {
                       还原
                     </Button>
                   ) : null}
-                  <Button type="submit" disabled={updateBaby.isPending}>
+                  <Button type="submit" disabled={updateBaby.isPending || !canManage}>
                     {updateBaby.isPending ? (
                       <Spinner className="size-4" aria-hidden="true" role="presentation" />
                     ) : (
@@ -257,6 +258,7 @@ export function SettingsBabySection() {
                   size="sm"
                   disabled={updateBaby.isPending}
                   onClick={handleOpenDeleteDialog}
+                  hidden={baby.access_role !== 'owner'}
                 >
                   <Trash2 className="size-3.5" />
                   删除宝宝档案

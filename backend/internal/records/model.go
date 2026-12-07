@@ -95,6 +95,7 @@ var ErrNotFound = errors.New("记录不存在或已被删除")
 // 各子类型专属字段均使用指针类型（*string / *int），以区分“该子类型不适用（SQL NULL / JSON null）”与 Go 零值；
 // 其余记录模型（[CareRecord]、[HealthRecord]）遵循同一约定，后续不再重复说明。
 type FeedingRecord struct {
+	Attribution
 	ID          int64   `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	BabyID      int64   `gorm:"column:baby_id;not null" json:"-"`
 	Subtype     string  `gorm:"column:subtype;not null" json:"subtype"`
@@ -107,8 +108,8 @@ type FeedingRecord struct {
 	Acceptance  *string `gorm:"column:acceptance" json:"acceptance"`
 	RecordedAt  string  `gorm:"column:recorded_at;not null" json:"recorded_at"`
 	Note        string  `gorm:"column:note;not null;default:''" json:"note"`
-	CreatedAt   string  `gorm:"column:created_at;not null" json:"-"`
-	UpdatedAt   string  `gorm:"column:updated_at;not null" json:"-"`
+	CreatedAt   string  `gorm:"column:created_at;not null" json:"created_at"`
+	UpdatedAt   string  `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
 // TableName 指定 GORM 映射的底层 SQLite 表名为 feeding_records。
@@ -144,6 +145,7 @@ type FeedingDailySummary struct {
 
 // SleepRecord 对应 SQLite 中的 sleep_records 表。
 type SleepRecord struct {
+	Attribution
 	ID          int64  `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	BabyID      int64  `gorm:"column:baby_id;not null" json:"-"`
 	Subtype     string `gorm:"column:subtype;not null" json:"subtype"`
@@ -151,8 +153,8 @@ type SleepRecord struct {
 	EndedAt     string `gorm:"column:ended_at;not null" json:"ended_at"`
 	DurationMin int    `gorm:"column:duration_min;not null" json:"duration_min"`
 	Note        string `gorm:"column:note;not null;default:''" json:"note"`
-	CreatedAt   string `gorm:"column:created_at;not null" json:"-"`
-	UpdatedAt   string `gorm:"column:updated_at;not null" json:"-"`
+	CreatedAt   string `gorm:"column:created_at;not null" json:"created_at"`
+	UpdatedAt   string `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
 // TableName 指定 GORM 映射的底层 SQLite 表名为 sleep_records。
@@ -175,6 +177,7 @@ type SleepDailySummary struct {
 
 // CareRecord 对应 SQLite 中的 care_records 表。
 type CareRecord struct {
+	Attribution
 	ID               int64   `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	BabyID           int64   `gorm:"column:baby_id;not null" json:"-"`
 	Subtype          string  `gorm:"column:subtype;not null" json:"subtype"`
@@ -184,8 +187,8 @@ type CareRecord struct {
 	CareTitle        *string `gorm:"column:care_title" json:"care_title"`
 	RecordedAt       string  `gorm:"column:recorded_at;not null" json:"recorded_at"`
 	Note             string  `gorm:"column:note;not null;default:''" json:"note"`
-	CreatedAt        string  `gorm:"column:created_at;not null" json:"-"`
-	UpdatedAt        string  `gorm:"column:updated_at;not null" json:"-"`
+	CreatedAt        string  `gorm:"column:created_at;not null" json:"created_at"`
+	UpdatedAt        string  `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
 // TableName 指定 GORM 映射的底层 SQLite 表名为 care_records。
@@ -214,6 +217,7 @@ type CareDailySummary struct {
 // HealthRecord 对应 SQLite 中的 health_records 表，
 // 同时承载健康观察（temperature / medicine）与生长发育（growth / teeth）两类工作区数据。
 type HealthRecord struct {
+	Attribution
 	ID             int64    `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	BabyID         int64    `gorm:"column:baby_id;not null" json:"-"`
 	Subtype        string   `gorm:"column:subtype;not null" json:"subtype"`
@@ -226,8 +230,8 @@ type HealthRecord struct {
 	ToothNote      *string  `gorm:"column:tooth_note" json:"tooth_note"`
 	RecordedAt     string   `gorm:"column:recorded_at;not null" json:"recorded_at"`
 	Note           string   `gorm:"column:note;not null;default:''" json:"note"`
-	CreatedAt      string   `gorm:"column:created_at;not null" json:"-"`
-	UpdatedAt      string   `gorm:"column:updated_at;not null" json:"-"`
+	CreatedAt      string   `gorm:"column:created_at;not null" json:"created_at"`
+	UpdatedAt      string   `gorm:"column:updated_at;not null" json:"updated_at"`
 }
 
 // TableName 指定 GORM 映射的底层 SQLite 表名为 health_records。

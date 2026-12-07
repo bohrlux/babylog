@@ -229,6 +229,10 @@ func updateRecord[T any](s *Store, ctx context.Context, babyID, id int64, cols [
 			return err
 		}
 		apply(&rec)
+		if attributed, ok := any(&rec).(interface{ markEditor(context.Context) }); ok {
+			attributed.markEditor(ctx)
+			cols = append(append([]string{}, cols...), "updated_by_id", "updated_by")
+		}
 		return tx.Model(&rec).Select(cols).Updates(&rec).Error
 	})
 	if txErr != nil {

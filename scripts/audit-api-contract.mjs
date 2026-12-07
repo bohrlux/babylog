@@ -17,6 +17,10 @@ import { pathToFileURL } from 'node:url';
 
 const repoRoot = process.cwd();
 const RECORD_CATEGORIES = ['feeding', 'sleep', 'care', 'health'];
+// DEV-05以前的创建端点继续服务旧客户端与公开API，主规格明确保留其兼容契约。
+const COMPATIBILITY_ENDPOINTS = new Set(
+  ['batch', ...RECORD_CATEGORIES].map((category) => `POST /api/babies/:param/records/${category}`),
+);
 
 /**
  * OpenSpec 主规格明确要求返回、前端当前仅保留类型声明的响应字段白名单。
@@ -515,7 +519,9 @@ function runAudit() {
   }
   const frontendCalls = parseFrontendApiCalls(libSources);
 
-  const unusedEndpoints = backendRoutes.filter((route) => !frontendCalls.has(route.normalized));
+  const unusedEndpoints = backendRoutes.filter(
+    (route) => !frontendCalls.has(route.normalized) && !COMPATIBILITY_ENDPOINTS.has(route.normalized),
+  );
 
   // 扫描 Go 领域响应结构体字段
   const domainPkgs = ['auth', 'baby', 'records', 'dashboard', 'vaccines'];

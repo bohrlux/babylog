@@ -1,11 +1,11 @@
 # BabyLog
 
-Multi-user, multi-baby daily care log and growth insights application where each household User manages its own isolated Baby Profiles.
+Multi-user, multi-baby care log where Users own Baby Profiles and explicitly share individual babies with Caregivers.
 
 ## Language
 
 **User**:
-An authenticated household account that signs in to manage zero or more Baby Profiles and their care data, completely isolated from other Users.
+An authenticated person who owns Baby Profiles or has explicitly accepted access to another User's baby.
 _Avoid_: Member, tenant, account
 
 **Administrator**:
@@ -13,12 +13,20 @@ The single User with administrative privileges responsible for managing other Us
 _Avoid_: Superadmin, owner, root
 
 **Baby Profile**:
-A baby identity record (nickname, birth date, gender, and optional birth measurements) owned by a single User that scopes all daily records and computes baby age.
+A baby identity owned by its original User, with care data shared only with explicitly authorized Caregivers for that baby.
 _Avoid_: Child account, patient, baby settings
 
 **Onboarding**:
 The mandatory first-time baby creation step triggered when a User with no Baby Profiles accesses a baby-scoped workspace.
 _Avoid_: Setup wizard, registration
+
+**Caregiver**:
+A User authorized for one Baby Profile with management, recording, or viewing permission. Access to one baby never implies access to another.
+_Avoid_: Household-wide member, tenant
+
+**Care Invitation**:
+A time-limited offer to a named User to become a Caregiver for one Baby Profile, effective only after acceptance.
+_Avoid_: Shared login, family-wide invitation
 
 ### Daily Records
 

@@ -135,6 +135,12 @@ export function useBabyMutation<TData, TVariables>(options: {
       if (targetBabyId === null) {
         throw new ApiError(400, '请先选择宝宝档案。');
       }
+      const userId = useAuthStore.getState().user?.id;
+      const profile = queryClient
+        .getQueryData<{ id: number; access_role?: string }[]>(babiesQueryKey(userId ?? null))
+        ?.find((item) => item.id === targetBabyId);
+      if (profile?.access_role === 'viewer')
+        throw new ApiError(403, '你当前仅可查看，请联系宝宝管理者调整权限。', 'BABY_READ_ONLY');
       const result = await options.mutationFn(targetBabyId, variables, queryClient);
       if (options.invalidate) {
         invalidateBabyDomain(queryClient, targetBabyId, options.invalidate);

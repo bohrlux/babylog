@@ -3,6 +3,7 @@ package baby
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -12,8 +13,9 @@ import (
 
 // Store 封装按用户归属隔离的宝宝档案读写与硬删除操作。
 type Store struct {
-	db  *gorm.DB
-	now func() time.Time
+	accessMu sync.Mutex
+	db       *gorm.DB
+	now      func() time.Time
 }
 
 // NewStore 创建基于 GORM 的宝宝档案存储实例。
@@ -38,9 +40,8 @@ func (s *Store) ListByUser(ctx context.Context, userID int64) ([]Profile, error)
 	if userID <= 0 {
 		return profiles, nil
 	}
-	if err := s.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		Order("id ASC").
+	if err := accessibleProfiles(s.db.WithContext(ctx), userID).
+		Order("baby_profiles.id ASC").
 		Find(&profiles).Error; err != nil {
 		return nil, err
 	}
@@ -53,8 +54,8 @@ func (s *Store) GetByIDForUser(ctx context.Context, userID, babyID int64) (*Prof
 		return nil, nil
 	}
 	var p Profile
-	err := s.db.WithContext(ctx).
-		Where("id = ? AND user_id = ?", babyID, userID).
+	err := accessibleProfiles(s.db.WithContext(ctx), userID).
+		Where("baby_profiles.id = ?", babyID).
 		Take(&p).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
@@ -107,6 +108,7 @@ func (s *Store) CreateForUser(ctx context.Context, userID int64, in UpsertInput,
 	if txErr != nil {
 		return nil, txErr
 	}
+	created.AccessRole = "owner"
 	return &created, nil
 }
 
@@ -123,7 +125,10 @@ func (s *Store) UpdateForUser(ctx context.Context, userID, babyID int64, in Upse
 
 	var updated Profile
 	txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND user_id = ?", babyID, userID).Take(&updated).Error; err != nil {
+		if err := requireManager(tx, userID, babyID); err != nil {
+			return err
+		}
+		if err := accessibleProfiles(tx, userID).Where("baby_profiles.id = ?", babyID).Take(&updated).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
@@ -181,8 +186,11 @@ func (s *Store) UpdateDefaultClinic(ctx context.Context, userID, babyID int64, r
 
 	nowStr := timeutil.FormatUTC(s.now())
 	txErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := requireManager(tx, userID, babyID); err != nil {
+			return err
+		}
 		res := tx.Model(&Profile{}).
-			Where("id = ? AND user_id = ?", babyID, userID).
+			Where("id = ?", babyID).
 			Updates(map[string]any{
 				"default_clinic_name": clinicName,
 				"updated_at":          nowStr,

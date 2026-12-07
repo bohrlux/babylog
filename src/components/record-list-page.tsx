@@ -12,6 +12,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useActiveBaby } from '@/lib/baby';
 import type { RecordCategory } from '@/lib/categories';
 import {
   type DailySummaryOf,
@@ -151,6 +152,7 @@ function RecordRowCard({
   onEdit,
   onDuplicate,
   onDelete,
+  readOnly = false,
 }: {
   readonly timeLabel: string;
   readonly timeLabelClassName?: string;
@@ -163,12 +165,14 @@ function RecordRowCard({
   readonly onEdit: () => void;
   readonly onDuplicate?: () => void;
   readonly onDelete: () => void;
+  readonly readOnly?: boolean;
 }) {
   const card = (
     <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-background/60 px-3.5 py-3 transition-colors hover:border-primary/40 sm:flex-row sm:items-center sm:justify-between">
       <button
         type="button"
         onClick={onEdit}
+        disabled={readOnly}
         className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span
@@ -187,7 +191,7 @@ function RecordRowCard({
       </button>
 
       {/* 放大触控面积并在编辑与删除之间拉大安全间距，降低移动端单手误触删除风险 */}
-      <div className="flex shrink-0 items-center justify-end gap-2">
+      <div className={cn('flex shrink-0 items-center justify-end gap-2', readOnly && 'hidden')}>
         {onDuplicate ? (
           <Tooltip>
             <TooltipTrigger
@@ -339,6 +343,8 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
     onEdit,
   } = props;
   const isFlat = props.layout === 'flat';
+  const { activeBaby } = useActiveBaby();
+  const readOnly = activeBaby?.access_role === 'viewer';
   // 仅默认分组列表且走快捷记录抽屉时展示「再记一笔」，避免自定义编辑抽屉（如生长发育）误触发 QuickRecordDrawer。
   const enableDuplicate = !isFlat && !onEdit;
 
@@ -391,7 +397,14 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
         dotTone={row.badgeVariant ?? category}
         badge={<Badge variant={row.badgeVariant ?? category}>{row.badge}</Badge>}
         title={row.title}
-        subtitle={row.subtitle}
+        subtitle={[
+          row.subtitle,
+          rec.created_by ? `记录人：${rec.created_by}` : '历史家庭记录',
+          rec.updated_by ? `最近修改：${rec.updated_by} · ${new Date(rec.updated_at).toLocaleString('zh-CN')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+        readOnly={readOnly}
         note={rec.note}
         onEdit={() => handleEdit(rec)}
         onDuplicate={
@@ -447,8 +460,8 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
         }
         headerAction={
           <div className="flex items-center gap-2">
-            {secondaryHeaderAction}
-            <Button size="sm" onClick={handleOpenCreate}>
+            {!readOnly && secondaryHeaderAction}
+            <Button size="sm" disabled={readOnly} onClick={handleOpenCreate}>
               <PlusIcon className="size-4" />
               {createButtonLabel}
             </Button>
@@ -482,7 +495,7 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
             <EmptyTitle>{emptyTitle}</EmptyTitle>
             <EmptyDescription>{emptyDescription}</EmptyDescription>
             <EmptyActions>
-              <Button onClick={handleOpenCreate}>
+              <Button disabled={readOnly} onClick={handleOpenCreate}>
                 <Icon className="size-4" />
                 {createButtonLabel}
               </Button>

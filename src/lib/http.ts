@@ -13,6 +13,12 @@ export class ApiError extends Error {
 
 let unauthorizedHandler: (() => void) | null = null;
 let passwordChangeRequiredHandler: (() => void) | null = null;
+let babyAccessHandler: ((babyId: number, lost: boolean) => void) | null = null;
+
+/** 权限变化交由顶层布局清除对应宝宝缓存，避免请求层反向依赖状态管理。 */
+export function setBabyAccessHandler(handler: ((babyId: number, lost: boolean) => void) | null) {
+  babyAccessHandler = handler;
+}
 
 /** 注册全局 401 未认证回调（用于业务接口会话过期时清理登录态并跳回登录页）。 */
 export function setUnauthorizedHandler(handler: (() => void) | null) {
@@ -33,6 +39,9 @@ interface RequestOptions {
 function throwHttpError(response: Response, url: string, data: unknown, fallbackMessage: string): never {
   const errorCode =
     data && typeof data === 'object' && 'code' in data && typeof data.code === 'string' ? data.code : undefined;
+  const babyMatch = /^\/api\/babies\/(\d+)(?:\/|\?|$)/.exec(url);
+  if (babyMatch && (errorCode === 'BABY_ACCESS_LOST' || errorCode === 'BABY_READ_ONLY'))
+    babyAccessHandler?.(Number(babyMatch[1]), errorCode === 'BABY_ACCESS_LOST');
   // 登录接口 401 与改密接口当前密码错误（INVALID_CREDENTIALS）由表单本地展示；
   // 其余业务接口或改密接口会话失效的 401 统一触发全局退登清态。
   const isLocalCredentialError =

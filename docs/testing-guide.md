@@ -73,6 +73,10 @@
 | 日常记录 | `daily_records_test.go` / `TestRecordsFutureClockSkewAndInvalidPayloads` | 失败/拒绝 | 四大品类 POST/PUT 超前 5 分钟未来时间与非法载荷全部 400 零脏写 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsBatchCreateValidationRollbackAndAuthGuards` | 失败/拒绝 | 批量补录鉴权/强制改密/跨宝宝隔离、空批与超限拒绝及混合非法项整事务回滚零脏写 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveReconcile` | 正常主流程 | 响应丢失、并发去重、批量/睡眠/健康回读与数据库重开后的原回执 |
+| 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversInviteAndRevoke` | 正常主流程 | 指定账号/宝宝接受、撤回和旧邀请重放不恢复，管理员无默认访问 |
+| 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversPermissionMatrix` | 边界/变体 | 三角色读写/导出/计时/提醒/管理矩阵、来源回读 |
+| 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversInvitationGuards` | 失败/拒绝 | 取消、七天到期与邀请者撤权后拒绝 |
+| 记录来源 | `record_attribution_test.go` / `TestCaregiverRecordAttribution` | 跨模块主流程 | 四类记录创建/修改和计时确认来源持久化 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveGuards` | 边界/变体 | 载荷冲突、跨账号/宝宝隔离、撤销后不重建、会话过期与30天期限 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveRollback` | 失败/拒绝 | 非法批次/未知字段拒绝及回执写入故障下业务事务整体回滚 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSummaryTimezoneSplitAndMedicine` | 正常主流程 | 跨 UTC 日界线喂养、跨夜睡眠切分、多条今日用药聚合与跨时区查询对比 |
@@ -143,7 +147,7 @@
 
 ## 6. 环境隔离与数据清理
 
-- **后端测试**：`NewTestApp(t, ...)` 为每个用例在 `t.TempDir()` 下创建全新目录并执行 `database.Open` 完整迁移，内建路径防呆断言确保数据库位于系统临时目录、绝不触碰项目根目录 `data/`；通过 `t.Cleanup` 按逆序先关闭 `httptest.Server` 再关闭 SQLite 连接，测试结束由 Go 自动递归清理临时目录。
+- **后端测试**：`NewTestApp(t, ...)` 通过 `testutil.TempDir(t)` 创建独立目录并完整迁移，内建路径断言确保不触碰项目 `data/`；按逆序先关闭HTTP服务及SQLite，再回收临时目录。回收前检查路径及链接，Windows使用回收站，Linux移动到用户Trash；不执行物理删除。Windows不验证POSIX权限位和Unix SIGTERM，后者明确跳过并保留Linux验收。
 - **前端临时验证**：临时脚本、预览入口与截图必须放在仓库外的 `mktemp -d "${TMPDIR:-/tmp}/babylog-verify.XXXXXX"`，使用 `trap 'rm -rf "$TMP_DIR"' EXIT` 与 `finally` 关闭服务并删除临时工件，不写入仓库、`.gitignore` 目录或 CI。`scripts/lint-guardrails.sh` 会静态拦截 `src/` 下的前端测试文件、`*__temp_preview__*` 及误入源码或 Git 索引的 `*.sqlite*` 文件。
 
 ## 7. OpenSpec `test-plan.md` 联动规范

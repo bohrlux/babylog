@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -55,7 +56,7 @@ func cachedDefaultAdminTemplate() (auth.User, error) {
 			defaultAdminTemplate.err = fmt.Errorf("创建默认管理员种子临时目录失败: %w", mkErr)
 			return
 		}
-		defer func() { _ = os.RemoveAll(tmpDir) }()
+		defer func() { _ = testutil.Recycle(tmpDir) }()
 
 		db, openErr := database.Open(filepath.Join(tmpDir, "data"))
 		if openErr != nil {
@@ -173,7 +174,7 @@ type TestApp struct {
 }
 
 // NewTestApp 为单个测试创建完全隔离的临时 SQLite 与内存回环 HTTP 服务。
-// 通过 t.TempDir() 与 t.Cleanup 自动完成连接关闭和目录清理，天然支持 t.Parallel() 并发运行。
+// 通过 testutil.TempDir(t) 与 t.Cleanup 自动完成连接关闭和目录清理，天然支持 t.Parallel() 并发运行。
 func NewTestApp(t *testing.T, opts ...AppOption) *TestApp {
 	t.Helper()
 
@@ -188,7 +189,7 @@ func NewTestApp(t *testing.T, opts ...AppOption) *TestApp {
 		}
 	}
 
-	tempRoot := t.TempDir()
+	tempRoot := testutil.TempDir(t)
 	assertIsolatedTempDir(t, tempRoot)
 
 	dataDir := filepath.Join(tempRoot, "data")

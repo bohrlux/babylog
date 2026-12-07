@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,16 +55,19 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	testBinaryPath = filepath.Join(tmpDir, "babylog")
+	if runtime.GOOS == "windows" {
+		testBinaryPath += ".exe"
+	}
 	cmd := exec.Command("go", "build", "-o", testBinaryPath, ".")
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, buildErr := cmd.CombinedOutput(); buildErr != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = testutil.Recycle(tmpDir)
 		fmt.Fprintf(os.Stderr, "编译 babylog 二进制失败: %v\n%s\n", buildErr, string(output))
 		os.Exit(1)
 	}
 
 	code := m.Run()
-	_ = os.RemoveAll(tmpDir)
+	_ = testutil.Recycle(tmpDir)
 	os.Exit(code)
 }
 
@@ -93,7 +98,7 @@ func runCLI(binPath, dataDir string, args ...string) (int, string, string) {
  * 测试场景：验证真实二进制 `admin init` 支持自定义用户名与默认 `admin` 初始化、仅裁末尾单个 CRLF、解析相对工作目录，并拒绝重复初始化覆盖既有账号。
  * 业务背景：管理员凭据仅允许经本地密码文件初始化，既要完整保留密码首尾空格并支持跨目录脚本（BABYLOG_WORK_DIR），也要守住单管理员不可被二次覆写的底线。
  * 前置数据：
- * - 运行环境：预编译只读 babylog 二进制与独立 t.TempDir() 临时数据目录
+ * - 运行环境：预编译只读 babylog 二进制与独立 testutil.TempDir(t) 临时数据目录
  * - 管理员与会话：初始数据库无管理员
  * - 密码文件：含首尾空格与末尾单个 \r\n 的自定义密码文件，以及相对路径默认密码文件
  * 测试目标：
@@ -105,7 +110,7 @@ func TestCLIAdminInitSuccessAndDuplicateGuard(t *testing.T) {
 	binPath := testBinaryPath
 
 	// 1. 自定义用户名初始化：仅剥离文件末尾单个 \r\n，刻意保留密码自身的首尾空格。
-	workDir := t.TempDir()
+	workDir := testutil.TempDir(t)
 	dataDir := filepath.Join(workDir, "data")
 	passwordFile := filepath.Join(workDir, "password.txt")
 	if err := os.WriteFile(passwordFile, []byte("  padded-secret-123  \r\n"), 0o600); err != nil {
@@ -150,7 +155,7 @@ func TestCLIAdminInitSuccessAndDuplicateGuard(t *testing.T) {
 	}
 
 	// 3. 跨目录相对路径默认用户名初始化：核对基于 BABYLOG_WORK_DIR 建库且默认账号 admin 可通过 scrypt 认证。
-	relWorkDir := t.TempDir()
+	relWorkDir := testutil.TempDir(t)
 	if err := os.WriteFile(filepath.Join(relWorkDir, "rel-pass.txt"), []byte("relative-path-secret\n"), 0o600); err != nil {
 		t.Fatalf("写入相对路径密码文件失败: %v", err)
 	}
@@ -179,7 +184,7 @@ func TestCLIAdminInitSuccessAndDuplicateGuard(t *testing.T) {
  * 测试场景：验证 `admin init` 拒绝过短/超长密码、目录路径、非法 CLI 参数与非法用户名，且全部拒绝后 SQLite 零管理员落库。
  * 业务背景：管理员初始化入口直接写入核心鉴权凭据，必须拦死弱口令、超长异常输入、错误文件类型与非法用户名，并确保失败不留半成品数据。
  * 前置数据：
- * - 运行环境：预编译只读 babylog 二进制与独立 t.TempDir() 临时数据目录
+ * - 运行环境：预编译只读 babylog 二进制与独立 testutil.TempDir(t) 临时数据目录
  * - 管理员与会话：初始数据库无管理员
  * - 密码文件：过短（9 字符）、超长（1025 字符）与合法密码文件各一份
  * 测试目标：
@@ -188,7 +193,7 @@ func TestCLIAdminInitSuccessAndDuplicateGuard(t *testing.T) {
  */
 func TestCLIAdminInitInvalidPasswordAndArgsGuards(t *testing.T) {
 	binPath := testBinaryPath
-	workDir := t.TempDir()
+	workDir := testutil.TempDir(t)
 	dataDir := filepath.Join(workDir, "data")
 
 	shortFile := filepath.Join(workDir, "short.txt")
@@ -388,8 +393,11 @@ func doLiveJSONRequest(t *testing.T, method, baseURL, path, cookie string, paylo
  * 2. 验证复用同一 BABYLOG_DATA_DIR 重启新进程后，原会话 Cookie 依然有效且宝宝档案与喂养记录完整回读。
  */
 func TestCLIServeRestartPersistenceLifecycle(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows不支持Unix SIGTERM，本场景须在Linux验证")
+	}
 	binPath := testBinaryPath
-	workDir := t.TempDir()
+	workDir := testutil.TempDir(t)
 	dataDir := filepath.Join(workDir, "data")
 	distDir := filepath.Join(workDir, "dist")
 	if err := os.MkdirAll(distDir, 0o755); err != nil {
@@ -486,7 +494,7 @@ func TestCLIServeRestartPersistenceLifecycle(t *testing.T) {
  * 测试场景：验证真实二进制 `babylog user` 子命令完整覆盖普通用户创建、大小写防重、列表输出、启停用、唯一管理员保护与管理员救灾重置密码。
  * 业务背景：自托管场景无自助注册，运维依赖 CLI 安全创建家庭账号、临时停用与在唯一管理员遗忘密码时通过宿主机救灾重置。
  * 前置数据：
- * - 运行环境：预编译只读 babylog 二进制与独立 t.TempDir() 数据目录
+ * - 运行环境：预编译只读 babylog 二进制与独立 testutil.TempDir(t) 数据目录
  * - 管理员与会话：先经 `admin init` 初始化唯一管理员 `Boss`
  * - 密码文件：Alice 初始密码、Alice 新密码、Boss 救灾新密码与过短弱密码文件各一份
  * - 业务数据：步骤 2 通过领域 Store 为 Alice 写入 1 个宝宝档案与 1 条喂养记录（验证启停用不丢数据）
@@ -498,7 +506,7 @@ func TestCLIServeRestartPersistenceLifecycle(t *testing.T) {
  */
 func TestCLIUserLifecycleAndAdminRecovery(t *testing.T) {
 	binPath := testBinaryPath
-	workDir := t.TempDir()
+	workDir := testutil.TempDir(t)
 	dataDir := filepath.Join(workDir, "data")
 
 	bossPass1 := filepath.Join(workDir, "boss1.pass")
@@ -699,7 +707,10 @@ func TestCLIVersionMetadata(t *testing.T) {
 	}
 
 	// 2. 验证 Go 编译期链接标志 -ldflags "-X" 注入发布版本元数据的行为。
-	tmpBin := filepath.Join(t.TempDir(), "babylog-release")
+	tmpBin := filepath.Join(testutil.TempDir(t), "babylog-release")
+	if runtime.GOOS == "windows" {
+		tmpBin += ".exe"
+	}
 	ldflags := "-X main.version=v0.1.0 -X main.commit=abc1234 -X main.buildDate=2026-11-23T12:00:00Z"
 	buildCmd := exec.Command("go", "build", "-ldflags", ldflags, "-o", tmpBin, ".")
 	buildCmd.Env = append(os.Environ(), "CGO_ENABLED=0")

@@ -13,7 +13,13 @@ export type FeedingMode = 'direct' | 'bottle';
 export type BreastSide = 'left' | 'right' | 'both';
 export type SolidAcceptance = 'like' | 'neutral' | 'dislike';
 
-export interface FeedingRecord {
+interface RecordAttribution {
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+export interface FeedingRecord extends RecordAttribution {
   id: number;
   subtype: FeedingSubtype;
   feeding_mode: FeedingMode | null;
@@ -50,7 +56,7 @@ export interface FeedingDailySummary {
 
 export type SleepSubtype = 'nap' | 'night';
 
-export interface SleepRecord {
+export interface SleepRecord extends RecordAttribution {
   id: number;
   subtype: SleepSubtype;
   started_at: string;
@@ -77,7 +83,7 @@ export type DiaperKind = 'pee' | 'poop' | 'both';
 export type StoolConsistency = 'watery' | 'soft' | 'formed' | 'hard';
 export type StoolColor = 'yellow' | 'green' | 'brown' | 'abnormal';
 
-export interface CareRecord {
+export interface CareRecord extends RecordAttribution {
   id: number;
   subtype: CareSubtype;
   diaper_kind: DiaperKind | null;
@@ -108,7 +114,7 @@ export interface CareDailySummary {
 
 type HealthSubtype = 'temperature' | 'medicine' | 'growth' | 'teeth';
 
-export interface HealthRecord {
+export interface HealthRecord extends RecordAttribution {
   id: number;
   subtype: HealthSubtype;
   temperature_c: number | null;

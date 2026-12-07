@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { invalidateBabyDomain } from '@/lib/baby-api';
 import { apiRequest } from '@/lib/http';
 import { parseOptionalStrictNumber } from '@/lib/number';
@@ -7,12 +7,14 @@ import { babiesQueryKey, babyScopeQueryKey } from '@/lib/query-client';
 import { formatLocalDateKey, getBrowserTimeZone } from '@/lib/time';
 import { useAuthStore } from '@/stores/auth';
 import { useBabyStore } from '@/stores/baby';
+import { useOverlayStore } from '@/stores/overlays';
 
 export type BabyGender = 'male' | 'female' | 'unknown';
 
 export const MAX_BABIES_PER_USER = 10;
 
 export interface BabyProfile {
+  access_role: 'owner' | 'manager' | 'recorder' | 'viewer';
   id: number;
   nickname: string;
   birth_date: string;
@@ -203,6 +205,8 @@ export function useBabiesQuery(enabled = true) {
     queryKey: babiesQueryKey(userId),
     queryFn: ({ signal }) => fetchBabies(signal),
     enabled: enabled && userId !== null,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
   });
 }
 
@@ -212,6 +216,8 @@ export function useBabiesQuery(enabled = true) {
  * 避免各业务子组件重复读写 `localStorage` 或触发多次冗余同步副作用。
  */
 export function useSyncActiveBaby(enabled = true) {
+  const previous = useRef<BabyProfile[]>([]);
+  const client = useQueryClient();
   const userId = useAuthStore((state) => state.user?.id ?? null);
   const syncedUserId = useBabyStore((state) => state.syncedUserId);
   const syncActiveBaby = useBabyStore((state) => state.syncActiveBaby);
@@ -220,8 +226,17 @@ export function useSyncActiveBaby(enabled = true) {
 
   useLayoutEffect(() => {
     if (!enabled || userId === null || !babiesQuery.isSuccess) return;
+    for (const old of previous.current) {
+      const next = babies.find((item) => item.id === old.id);
+      if (!next || next.access_role !== old.access_role) {
+        void client.cancelQueries({ queryKey: babyScopeQueryKey(old.id) });
+        client.removeQueries({ queryKey: babyScopeQueryKey(old.id) });
+        if (useBabyStore.getState().activeBabyId === old.id) useOverlayStore.getState().resetBabyScoped();
+      }
+    }
+    previous.current = babies;
     syncActiveBaby(userId, babies);
-  }, [enabled, userId, babiesQuery.isSuccess, babies, syncActiveBaby]);
+  }, [enabled, userId, babiesQuery.isSuccess, babies, syncActiveBaby, client]);
 
   return {
     babies,

@@ -3,6 +3,7 @@ package records_test
 import (
 	"context"
 	"errors"
+	"github.com/nt1r/babylog/backend/internal/testutil"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,7 +22,7 @@ func floatPtr(v float64) *float64 { return &v }
 func openTestStores(t *testing.T, now time.Time) (*records.Store, int64) {
 	t.Helper()
 
-	db, err := database.Open(filepath.Join(t.TempDir(), "data"))
+	db, err := database.Open(filepath.Join(testutil.TempDir(t), "data"))
 	if err != nil {
 		t.Fatalf("open db: %v", err)
 	}

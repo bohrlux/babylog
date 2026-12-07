@@ -37,6 +37,7 @@ var ErrNotFound = errors.New("宝宝档案不存在")
 // UserID 仅用于服务端数据归属与越权隔离，不对外序列化；
 // 可选测量字段使用指针类型 *float64 区分未填写（NULL）与有效数值。
 type Profile struct {
+	AccessRole        string   `gorm:"->;-:migration;column:access_role" json:"access_role"`
 	ID                int64    `gorm:"column:id;primaryKey;autoIncrement" json:"id"`
 	UserID            int64    `gorm:"column:user_id;not null;index" json:"-"`
 	Nickname          string   `gorm:"column:nickname;not null" json:"nickname"`

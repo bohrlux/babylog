@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Empty, EmptyActions, EmptyDescription, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { Toaster, toast } from '@/components/ui/toast';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { setPasswordChangeRequiredHandler, setUnauthorizedHandler } from '@/lib/http';
+import { clearChangedBabyAccess } from '@/lib/baby-permissions';
+import { setBabyAccessHandler, setPasswordChangeRequiredHandler, setUnauthorizedHandler } from '@/lib/http';
 import { registerServiceWorker } from '@/lib/pwa';
 import { queryClient } from '@/lib/query-client';
 import { useAuthStore } from '@/stores/auth';
@@ -29,6 +30,9 @@ function RootComponent() {
 
   // 全局 401 未认证与 403 强制改密拦截：setUser(null) 内置客户端清态，403 刷新会话以触发改密门禁。
   useEffect(() => {
+    setBabyAccessHandler((babyId, lost) =>
+      clearChangedBabyAccess(queryClient, useAuthStore.getState().user?.id ?? null, babyId, lost),
+    );
     setUnauthorizedHandler(() => {
       useAuthStore.getState().setUser(null);
     });
@@ -36,6 +40,7 @@ function RootComponent() {
       void useAuthStore.getState().restoreSession();
     });
     return () => {
+      setBabyAccessHandler(null);
       setUnauthorizedHandler(null);
       setPasswordChangeRequiredHandler(null);
     };
