@@ -32,7 +32,16 @@ func Recycle(dir string) error {
 	if err != nil {
 		return err
 	}
+	// Windows 短路径与链接解析后的长路径可能指向同一目录，比较前统一解析，避免误判越界。
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
 	temp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return err
+	}
+	temp, err = filepath.EvalSymlinks(temp)
 	if err != nil {
 		return err
 	}

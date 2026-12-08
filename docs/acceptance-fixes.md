@@ -1,0 +1,19 @@
+# 2026-12-08 人工验收问题修复记录
+
+对应 [DEV-01～09 验收清单](development-acceptance-checklist.md)。问题来源为维护者提供的 `acceptance_report.md`，测试基线 `37072fd`。本记录保留报告问题编号；修复后的开发验证不替代维护者的设备复测。
+
+## BUG-001：Windows 测试清理误判越界
+
+- 报告现象：`TestStaticAssetsAndSPAFallback` 业务断言完成后，回收阶段报“拒绝回收含越界链接的目录”。
+- 复现：默认 `C:\Windows\Temp` 下通过；将 TEMP/TMP 指向 `C:\Users\ADMINI~1\AppData\Local\Temp` 后，同一测试退出1并复现报告错误。
+- 根因：测试链接位于 `dist` 内，其目标位于同一个测试根目录内。`EvalSymlinks` 将目标展开为 Windows 长路径，而回收根仍是短路径，字符串层级比较误判越界。
+- 修复：比较前统一解析回收根和系统临时根；保留真实越界链接及临时根回收的拒绝规则。新增回归确认拒绝后目标文件与链接都保留；没有删除或豁免安全夹具链接。
+- 验证：`CGO_ENABLED=0 GOFLAGS=-work go test -count=1 -json ./...` 在上述短路径环境退出0，229项测试/子测试通过、0失败、1项 Windows 不适用的 Unix SIGTERM 场景跳过。测试目录通过回收站清理。
+- 证据：`.artifacts/acceptance-fixes/bug001-user-shortpath-before.log`、`bug001-full-after.log`。
+- 维护者复测：重新运行原验收环境的全量 Go 测试，核对该测试及清理退出成功。
+
+## 待处理
+
+- BUG-002：非建档者设置页残留删除危险提示区。
+- BUG-003：仅查看角色的列表、睡眠、亲喂和提醒写入口未完整收口。
+- BUG-004：提醒待办未进入主导航，空待办时缺少直接入口。
