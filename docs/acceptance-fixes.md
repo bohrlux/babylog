@@ -12,8 +12,15 @@
 - 证据：`.artifacts/acceptance-fixes/bug001-user-shortpath-before.log`、`bug001-full-after.log`。
 - 维护者复测：重新运行原验收环境的全量 Go 测试，核对该测试及清理退出成功。
 
+## BUG-002：非建档者残留删除警示
+
+- 修复：设置页按 owner 条件渲染整块删除区域，包括分隔线、说明和按钮；其他角色不再保留无操作的危险提示。
+- 验证：独立无头 Edge、纯内存合成账号和宝宝，四角色共12条断言通过；owner 保留删除入口，manager/recorder/viewer 均无该区域。TypeScript 类型检查退出0。
+- 证据：`.artifacts/acceptance-fixes/bug002-browser-before.log`、`bug002-browser-after.log`。服务端渲染无法正确注入浏览器状态的初版脚本不作为产品结论，已改用浏览器验证。
+- 规格：同步 baby-caregivers 主规格、活动变更与测试计划。
+- 维护者复测：INV-05，分别查看四角色的设置页，确认仅建档者显示整个删除区。
+
 ## 待处理
 
-- BUG-002：非建档者设置页残留删除危险提示区。
 - BUG-003：仅查看角色的列表、睡眠、亲喂和提醒写入口未完整收口。
 - BUG-004：提醒待办未进入主导航，空待办时缺少直接入口。

@@ -12,4 +12,6 @@
 - 复用现有database包旧v4数据库迁移夹具升级至当前版本，核对归属/外键/历史NULL保留，再经真实HTTP修改后回读来源；不新造SQL业务夹具。备份恢复API回归（A34）。
 
 ## Verification
+BUG-002 / Show baby deletion only to the owner：临时浏览器夹具分别渲染 owner、manager、recorder、viewer，核对整块删除警示与按钮仅 owner 存在；不只依赖按钮的 CSS 隐藏。
+
 修改后格式化、类型/静态检查、构建、相关API回归及完整检查；测试清理须遵守回收站规则。真实多账号/多设备人工验收单独记录。

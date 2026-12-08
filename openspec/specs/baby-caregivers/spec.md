@@ -36,3 +36,7 @@ The web application SHALL provide per-baby invitation management, a personal inv
 #### Scenario: Refresh after permission loss
 - **WHEN** a response or refreshed baby list reveals revoked access
 - **THEN** inaccessible data and forms disappear and the original account's local queue stops submitting
+
+#### Scenario: Show baby deletion only to the owner
+- **WHEN** a caregiver opens the baby profile settings
+- **THEN** the application SHALL render the deletion warning region, separator and action only for the original owner

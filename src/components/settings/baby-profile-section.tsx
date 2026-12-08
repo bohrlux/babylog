@@ -243,27 +243,29 @@ export function SettingsBabySection() {
                 </div>
               </div>
 
-              <Separator className="my-2" />
-
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/25 bg-destructive-soft/35 p-4">
-                <div className="space-y-0.5">
-                  <p className="text-sm font-medium text-foreground">删除「{baby.nickname}」的档案</p>
-                  <p className="text-xs text-muted-foreground">
-                    将永久删除该宝宝的全部喂养、睡眠、护理、健康、生长与疫苗记录，无法恢复。
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  disabled={updateBaby.isPending}
-                  onClick={handleOpenDeleteDialog}
-                  hidden={baby.access_role !== 'owner'}
-                >
-                  <Trash2 className="size-3.5" />
-                  删除宝宝档案
-                </Button>
-              </div>
+              {baby.access_role === 'owner' && (
+                <>
+                  <Separator className="my-2" />
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/25 bg-destructive-soft/35 p-4">
+                    <div className="space-y-0.5">
+                      <p className="text-sm font-medium text-foreground">删除「{baby.nickname}」的档案</p>
+                      <p className="text-xs text-muted-foreground">
+                        将永久删除该宝宝的全部喂养、睡眠、护理、健康、生长与疫苗记录，无法恢复。
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={updateBaby.isPending}
+                      onClick={handleOpenDeleteDialog}
+                    >
+                      <Trash2 className="size-3.5" />
+                      删除宝宝档案
+                    </Button>
+                  </div>
+                </>
+              )}
             </form>
           ) : (
             <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-dashed border-border/80 bg-muted/25 p-5 sm:flex-row sm:items-center">
