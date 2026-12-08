@@ -69,7 +69,12 @@ const NAV_GROUPS: readonly NavGroup[] = [
   {
     id: 'daily',
     label: '日常照护',
-    items: [navItemFromCategory('feeding'), navItemFromCategory('sleep'), navItemFromCategory('care')],
+    items: [
+      navItemFromCategory('feeding'),
+      navItemFromCategory('sleep'),
+      navItemFromCategory('care'),
+      { id: 'reminders', title: '提醒待办', shortTitle: '提醒', url: '/reminders', icon: BellRing },
+    ],
   },
   {
     id: 'health_growth',
@@ -115,17 +120,6 @@ const NAV_GROUPS: readonly NavGroup[] = [
   },
 ] as const;
 
-// 尚未在主导航中露出的保留路由元数据，确保直接访问时页面标题与面包屑一致。
-const HIDDEN_NAV_ITEMS: readonly NavItem[] = [
-  {
-    id: 'reminders',
-    title: '提醒待办',
-    shortTitle: '提醒',
-    url: '/reminders',
-    icon: BellRing,
-  },
-];
-
 const ALL_NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 const MOBILE_NAV_IDS = new Set(['dashboard', 'feeding', 'sleep', 'care']);
@@ -152,11 +146,9 @@ export function isAccountLevelRoute(pathname: string): boolean {
   );
 }
 
-/** 按路径精确或前缀匹配导航元数据（同时覆盖 HIDDEN_NAV_ITEMS 中的保留路由）。 */
+/** 按路径精确或前缀匹配导航元数据。 */
 export function findNavItemByPath(pathname: string): NavItem | undefined {
-  return [...ALL_NAV_ITEMS, ...HIDDEN_NAV_ITEMS].find(
-    (item) => pathname === item.url || pathname.startsWith(`${item.url}/`),
-  );
+  return ALL_NAV_ITEMS.find((item) => pathname === item.url || pathname.startsWith(`${item.url}/`));
 }
 
 type ContextualCreateTarget =

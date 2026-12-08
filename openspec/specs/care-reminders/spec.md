@@ -37,3 +37,7 @@ The web application SHALL show today/overdue, upcoming and processed reminders, 
 #### Scenario: Confirm a reminder and inspect its history
 - **WHEN** a parent confirms or skips an occurrence and returns to the list
 - **THEN** it appears in processed history; medicine records and dashboard data refresh, while repeat submissions are blocked
+
+#### Scenario: Reach reminders without pending occurrences
+- **WHEN** an authenticated caregiver opens the main navigation with no pending reminders
+- **THEN** the daily-care group SHALL provide a reminder workspace entry independent of reminder counts

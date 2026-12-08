@@ -28,6 +28,18 @@
 - 证据：`.artifacts/acceptance-fixes/bug003-browser-before.log`、`bug003-browser-final.log`、`bug003-types.log`、`bug003-openspec.log`。临时脚本已按实际视口、按钮可见性和状态完成修正，不把脚本定位失败计为产品失败。
 - 维护者复测：INV-04，查看者检查睡眠/喂养/提醒入口；有记录权限的账号打开编辑抽屉后撤权，确认不能提交。
 
-## 待处理
+## BUG-004：空待办时缺少提醒导航
 
-- BUG-004：提醒待办未进入主导航，空待办时缺少直接入口。
+- 修复：将“提醒待办”加入“日常照护”主导航分组，移除其隐藏路由登记；入口不依赖今日/逾期待办数量。既有移动底栏四项不变，可通过展开的主菜单进入提醒页。
+- 验证：修复前普通用户导航断言失败（提醒入口0个）；修复后普通用户、管理员入口唯一且位于日常照护组，路由标题与管理员菜单过滤正确，移动底栏保持四项。
+- 规格：同步 care-reminders 主规格、活动变更和测试计划。
+- 证据：`.artifacts/acceptance-fixes/bug004-before.log`、`bug004-after.log`。
+- 维护者复测：没有任何提醒时，从桌面侧栏或手机展开菜单点击“提醒待办”，确认可进入空列表并按角色创建计划。
+
+## 交付验证与复测入口
+
+- Go：短路径环境全量测试229项通过、1项 Windows 不适用的 Unix SIGTERM 场景跳过、0失败。此次后端改动仅涉及测试回收工具，不改变运行服务的数据库与接口。
+- 前端：TypeScript、全量 Biome（200个文件）、完整 guardrails（含 OpenSpec 25/25、Spec引用、中文注释、未用导出和API审计）及 Vite 生产构建全部退出0。pnpm 包装命令在当前进程因子进程找不到 node 失败，改用仓库同版本工具直调，没有声称 pnpm verify 命令本身成功。
+- 浏览器：BUG-002 四角色12条断言、BUG-003 权限与降权113条断言通过；均为独立无头 Edge 和合成内存数据，不接触维护者测试库。
+- 最终证据：`.artifacts/acceptance-fixes/types-final.log`、`biome-final.log`、`guardrails-final.log`、`build-final.log`。
+- 4项问题各自验证后单独提交；维护者人工复测仍需填写原验收清单。报告中的真实手机/PWA、外部日历及 Linux 专项未被本次修复结果替代。
