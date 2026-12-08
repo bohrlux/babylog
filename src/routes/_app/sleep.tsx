@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { LiveSleepCard } from '@/components/live-sleep-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
+import { useActiveBaby } from '@/lib/baby';
 import { RECORD_CATEGORY_META, SLEEP_SUBTYPE_LABELS, SLEEP_SUBTYPE_OPTIONS } from '@/lib/categories';
 import type { SleepDailySummary, SleepRecord } from '@/lib/records';
 import {
@@ -38,9 +39,10 @@ function describeSleep(rec: SleepRecord): RecordRowDescriptor {
 }
 
 function SleepPage() {
+  const { activeBaby } = useActiveBaby();
   return (
     <>
-      <LiveSleepCard />
+      <LiveSleepCard babyId={activeBaby?.id ?? null} canWrite={!!activeBaby && activeBaby.access_role !== 'viewer'} />
       <RecordListPage
         category="sleep"
         title={META.pageTitle}

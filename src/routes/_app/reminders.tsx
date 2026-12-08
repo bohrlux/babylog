@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { BellRing, Plus, Syringe } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
 import { EntityDrawer } from '@/components/entity-drawer';
 import { ListPageCard } from '@/components/list-page-card';
@@ -9,7 +9,7 @@ import { DatePicker } from '@/components/ui/date-picker';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { TimePicker } from '@/components/ui/time-picker';
-import { useActiveBabyId } from '@/lib/baby';
+import { useActiveBaby, useActiveBabyId } from '@/lib/baby';
 import { exportReminderCalendar } from '@/lib/ics';
 import {
   type ReminderInput,
@@ -47,6 +47,8 @@ function localDateTimeNow() {
 }
 function RemindersPage() {
   const babyId = useActiveBabyId();
+  const { activeBaby } = useActiveBaby();
+  const canWrite = !!activeBaby && activeBaby.access_role !== 'viewer';
   const query = useRemindersQuery();
   const mutation = useReminderMutation();
   const lock = useRef(false);
@@ -60,10 +62,15 @@ function RemindersPage() {
     dosage: string;
   } | null>(null);
   const [error, setError] = useState('');
+  useEffect(() => {
+    setEditing(null);
+    setHandling(null);
+    setError('');
+  }, [babyId, canWrite]);
   const pending = mutation.isPending;
   const data = query.data;
   async function write(request: Parameters<typeof mutation.mutateAsync>[0], close = false) {
-    if (lock.current) return;
+    if (!canWrite || lock.current) return;
     lock.current = true;
     setError('');
     try {
@@ -100,7 +107,7 @@ function RemindersPage() {
         badge={<BellRing className="size-5 text-care" />}
         actions={
           <Button
-            disabled={pending}
+            disabled={pending || !canWrite}
             onClick={() => {
               setError('');
               setEditing({ draft: blankPlan() });
@@ -152,7 +159,7 @@ function RemindersPage() {
                 <div className="flex gap-2">
                   <Button
                     variant="outline"
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     onClick={() => {
                       setError('');
                       setEditing({ id: plan.id, draft: reminderInputFromPlan(plan) });
@@ -162,7 +169,7 @@ function RemindersPage() {
                   </Button>
                   <Button
                     variant="ghost"
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     onClick={() =>
                       void write({
                         type: 'save',
@@ -213,7 +220,7 @@ function RemindersPage() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button
-                      disabled={pending}
+                      disabled={pending || !canWrite}
                       onClick={() => {
                         setError('');
                         setHandling({
@@ -229,7 +236,7 @@ function RemindersPage() {
                     </Button>
                     <Button
                       variant="outline"
-                      disabled={pending}
+                      disabled={pending || !canWrite}
                       onClick={() =>
                         void write({
                           type: 'handle',
@@ -281,7 +288,7 @@ function RemindersPage() {
         </div>
       </ListPageCard>
       <EntityDrawer
-        open={editing !== null}
+        open={canWrite && editing !== null}
         pending={pending}
         onOpenChange={(open) => {
           if (!open) setEditing(null);
@@ -304,7 +311,7 @@ function RemindersPage() {
                   <Button
                     key={key}
                     type="button"
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     variant={editing.draft.kind === key ? 'secondary' : 'outline'}
                     onClick={() => editField('kind', key)}
                   >
@@ -319,7 +326,7 @@ function RemindersPage() {
                 id="reminder-title"
                 required
                 maxLength={80}
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.title}
                 onChange={(e) => editField('title', e.target.value)}
               />
@@ -331,7 +338,7 @@ function RemindersPage() {
                   <Button
                     key={key}
                     type="button"
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     variant={editing.draft.recurrence === key ? 'secondary' : 'outline'}
                     onClick={() => editField('recurrence', key)}
                   >
@@ -345,7 +352,7 @@ function RemindersPage() {
               <DatePicker
                 id="reminder-start"
                 ariaLabel="开始日期"
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.start_date}
                 onChange={(value) => editField('start_date', value)}
               />
@@ -355,7 +362,7 @@ function RemindersPage() {
               <TimePicker
                 id="reminder-time"
                 ariaLabel="提醒时间"
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.local_time}
                 onChange={(value) => editField('local_time', value)}
               />
@@ -365,7 +372,7 @@ function RemindersPage() {
               <Input
                 id="reminder-zone"
                 required
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.timezone}
                 onChange={(e) => editField('timezone', e.target.value)}
               />
@@ -377,7 +384,7 @@ function RemindersPage() {
                   id="reminder-end"
                   ariaLabel="截止日期"
                   clearable
-                  disabled={pending}
+                  disabled={pending || !canWrite}
                   value={editing.draft.end_date}
                   min={editing.draft.start_date}
                   onChange={(value) => editField('end_date', value)}
@@ -392,7 +399,7 @@ function RemindersPage() {
                     id="reminder-medicine"
                     required
                     maxLength={80}
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     value={editing.draft.medicine_name}
                     onChange={(e) => editField('medicine_name', e.target.value)}
                   />
@@ -402,7 +409,7 @@ function RemindersPage() {
                   <Input
                     id="reminder-dosage"
                     maxLength={40}
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     value={editing.draft.medicine_dosage}
                     onChange={(e) => editField('medicine_dosage', e.target.value)}
                   />
@@ -414,7 +421,7 @@ function RemindersPage() {
               <Input
                 id="reminder-location"
                 maxLength={160}
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.location}
                 onChange={(e) => editField('location', e.target.value)}
               />
@@ -424,7 +431,7 @@ function RemindersPage() {
               <Input
                 id="reminder-note"
                 maxLength={500}
-                disabled={pending}
+                disabled={pending || !canWrite}
                 value={editing.draft.note}
                 onChange={(e) => editField('note', e.target.value)}
               />
@@ -434,14 +441,14 @@ function RemindersPage() {
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !canWrite}>
               {pending ? '保存中…' : '保存提醒'}
             </Button>
           </form>
         )}
       </EntityDrawer>
       <EntityDrawer
-        open={handling !== null}
+        open={canWrite && handling !== null}
         pending={pending}
         onOpenChange={(open) => {
           if (!open) setHandling(null);
@@ -483,7 +490,7 @@ function RemindersPage() {
                 dateId="reminder-actual"
                 dateAriaLabel="实际完成日期"
                 timeAriaLabel="实际完成时间"
-                disabled={pending}
+                disabled={pending || !canWrite}
                 dateValue={handling.actual.split('T')[0] ?? ''}
                 timeValue={handling.actual.split('T')[1] ?? ''}
                 onDateChange={(value) =>
@@ -502,7 +509,7 @@ function RemindersPage() {
                     id="reminder-actual-name"
                     required
                     maxLength={80}
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     value={handling.name}
                     onChange={(e) => setHandling({ ...handling, name: e.target.value })}
                   />
@@ -512,7 +519,7 @@ function RemindersPage() {
                   <Input
                     id="reminder-actual-dose"
                     maxLength={40}
-                    disabled={pending}
+                    disabled={pending || !canWrite}
                     value={handling.dosage}
                     onChange={(e) => setHandling({ ...handling, dosage: e.target.value })}
                   />
@@ -524,7 +531,7 @@ function RemindersPage() {
                 {error}
               </p>
             )}
-            <Button type="submit" disabled={pending}>
+            <Button type="submit" disabled={pending || !canWrite}>
               {pending ? '保存中…' : '确认完成并保存'}
             </Button>
           </form>

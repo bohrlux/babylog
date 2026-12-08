@@ -147,7 +147,7 @@ function DashboardPage() {
       <Button variant="outline" render={<Link to="/handoff" />} nativeButton={false}>
         查看照护交接摘要
       </Button>
-      <LiveSleepCard />
+      <LiveSleepCard babyId={activeBaby?.id ?? null} canWrite={!!activeBaby && activeBaby.access_role !== 'viewer'} />
       <BreastfeedingTimerCard />
       {dueReminders.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-care-soft p-4 text-care-soft-foreground">

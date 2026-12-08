@@ -40,3 +40,8 @@ The web application SHALL provide per-baby invitation management, a personal inv
 #### Scenario: Show baby deletion only to the owner
 - **WHEN** a caregiver opens the baby profile settings
 - **THEN** the application SHALL render the deletion warning region, separator and action only for the original owner
+
+#### Scenario: Keep viewer care controls read-only
+- **WHEN** a viewer opens records, sleep, breastfeeding or reminders
+- **THEN** record writes, timer actions and reminder creation, editing, pausing and completion SHALL be hidden or disabled, while reading, refreshing and export remain available
+- **AND** a transition to read-only access SHALL close affected timer and reminder edit forms and prevent their submission

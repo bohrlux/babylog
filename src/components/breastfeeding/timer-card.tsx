@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { useActiveBaby } from '@/lib/baby';
 import {
   type BreastfeedingSession,
   breastfeedingElapsed,
@@ -23,12 +24,18 @@ interface FinishDraft {
 
 /** 首页和喂养页读取同一持久计时；确认草稿固定原revision，后台刷新不覆写用户修正。 */
 export function BreastfeedingTimerCard() {
+  const { activeBaby } = useActiveBaby();
+  const canWrite = !!activeBaby && activeBaby.access_role !== 'viewer';
   const query = useBreastfeedingQuery(),
     mutation = useBreastfeedingMutation();
   const [now, setNow] = useState(Date.now),
     [draft, setDraft] = useState<FinishDraft | null>(null),
     [message, setMessage] = useState('');
   const lock = useRef(false);
+  useEffect(() => {
+    setDraft(null);
+    setMessage('');
+  }, [activeBaby?.id, canWrite]);
   useEffect(() => {
     const update = () => setNow(Date.now());
     const timer = window.setInterval(update, 1000);
@@ -42,7 +49,7 @@ export function BreastfeedingTimerCard() {
   const elapsed = session ? breastfeedingElapsed(session, now) : { left: 0, right: 0 };
   const totalSeconds = elapsed.left + elapsed.right;
   function confirm(action: 'finish' | 'cancel') {
-    if (!session) return;
+    if (!canWrite || !session) return;
     const at = new Date();
     const duration = breastfeedingElapsed(session, at.getTime());
     setDraft({
@@ -56,7 +63,7 @@ export function BreastfeedingTimerCard() {
     setMessage('');
   }
   async function act(action: 'start' | 'switch' | 'pause' | 'resume', side?: 'left' | 'right') {
-    if (lock.current) return;
+    if (!canWrite || lock.current) return;
     lock.current = true;
     setMessage('');
     try {
@@ -74,7 +81,7 @@ export function BreastfeedingTimerCard() {
     }
   }
   async function finish() {
-    if (!draft || lock.current) return;
+    if (!canWrite || !draft || lock.current) return;
     lock.current = true;
     setMessage('');
     try {
@@ -142,10 +149,14 @@ export function BreastfeedingTimerCard() {
               <div className="flex flex-wrap gap-2">
                 {!session ? (
                   <>
-                    <Button disabled={mutation.isPending} onClick={() => void act('start', 'left')}>
+                    <Button disabled={mutation.isPending || !canWrite} onClick={() => void act('start', 'left')}>
                       左侧开始
                     </Button>
-                    <Button variant="outline" disabled={mutation.isPending} onClick={() => void act('start', 'right')}>
+                    <Button
+                      variant="outline"
+                      disabled={mutation.isPending || !canWrite}
+                      onClick={() => void act('start', 'right')}
+                    >
                       右侧开始
                     </Button>
                   </>
@@ -155,12 +166,16 @@ export function BreastfeedingTimerCard() {
                       <>
                         <Button
                           variant="outline"
-                          disabled={mutation.isPending}
+                          disabled={mutation.isPending || !canWrite}
                           onClick={() => void act('switch', session.side === 'left' ? 'right' : 'left')}
                         >
                           换到{session.side === 'left' ? '右' : '左'}侧
                         </Button>
-                        <Button variant="outline" disabled={mutation.isPending} onClick={() => void act('pause')}>
+                        <Button
+                          variant="outline"
+                          disabled={mutation.isPending || !canWrite}
+                          onClick={() => void act('pause')}
+                        >
                           暂停
                         </Button>
                       </>
@@ -168,24 +183,28 @@ export function BreastfeedingTimerCard() {
                       <>
                         <Button
                           variant="outline"
-                          disabled={mutation.isPending}
+                          disabled={mutation.isPending || !canWrite}
                           onClick={() => void act('resume', 'left')}
                         >
                           继续左侧
                         </Button>
                         <Button
                           variant="outline"
-                          disabled={mutation.isPending}
+                          disabled={mutation.isPending || !canWrite}
                           onClick={() => void act('resume', 'right')}
                         >
                           继续右侧
                         </Button>
                       </>
                     )}
-                    <Button disabled={mutation.isPending} onClick={() => confirm('finish')}>
+                    <Button disabled={mutation.isPending || !canWrite} onClick={() => confirm('finish')}>
                       结束并确认
                     </Button>
-                    <Button variant="ghost" disabled={mutation.isPending} onClick={() => confirm('cancel')}>
+                    <Button
+                      variant="ghost"
+                      disabled={mutation.isPending || !canWrite}
+                      onClick={() => confirm('cancel')}
+                    >
                       取消计时
                     </Button>
                   </>
@@ -199,7 +218,7 @@ export function BreastfeedingTimerCard() {
         </CardContent>
       </Card>
       <EntityDrawer
-        open={draft !== null}
+        open={canWrite && draft !== null}
         onOpenChange={(open) => {
           if (!open) setDraft(null);
         }}
@@ -211,7 +230,7 @@ export function BreastfeedingTimerCard() {
             : '暂停时间不计入；可修正左右分钟，合计1至180分钟，最终只保存一次亲喂。'
         }
         footer={
-          <Button disabled={mutation.isPending} onClick={() => void finish()}>
+          <Button disabled={mutation.isPending || !canWrite} onClick={() => void finish()}>
             {mutation.isPending ? '处理中…' : '确认'}
           </Button>
         }
@@ -222,7 +241,7 @@ export function BreastfeedingTimerCard() {
           </p>
         )}
         {draft?.action === 'finish' && (
-          <fieldset disabled={mutation.isPending} className="space-y-4">
+          <fieldset disabled={mutation.isPending || !canWrite} className="space-y-4">
             <Field>
               <FieldLabel htmlFor="breast-left-min">左侧分钟</FieldLabel>
               <Input

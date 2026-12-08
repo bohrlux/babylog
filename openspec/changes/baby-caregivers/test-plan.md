@@ -14,4 +14,6 @@
 ## Verification
 BUG-002 / Show baby deletion only to the owner：临时浏览器夹具分别渲染 owner、manager、recorder、viewer，核对整块删除警示与按钮仅 owner 存在；不只依赖按钮的 CSS 隐藏。
 
+BUG-003 / Keep viewer care controls read-only：临时浏览器夹具检查记录行、计时空闲/进行中/暂停、提醒计划与待办操作；按实际可见性和 disabled 判定入口是否可用。核对 viewer 仍可阅读、刷新与导出；已打开的计时/提醒编辑抽屉在角色降为 viewer 后关闭，重新授权不恢复旧抽屉。
+
 修改后格式化、类型/静态检查、构建、相关API回归及完整检查；测试清理须遵守回收站规则。真实多账号/多设备人工验收单独记录。
