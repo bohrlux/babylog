@@ -32,6 +32,13 @@ func Recycle(dir string) error {
 	if err != nil {
 		return err
 	}
+	info, err := os.Lstat(root)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("拒绝回收非目录或链接根路径")
+	}
 	// Windows 短路径与链接解析后的长路径可能指向同一目录，比较前统一解析，避免误判越界。
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {

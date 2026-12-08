@@ -11,6 +11,8 @@
 - 验证：`CGO_ENABLED=0 GOFLAGS=-work go test -count=1 -json ./...` 在上述短路径环境退出0，229项测试/子测试通过、0失败、1项 Windows 不适用的 Unix SIGTERM 场景跳过。测试目录通过回收站清理。
 - 证据：`.artifacts/acceptance-fixes/bug001-user-shortpath-before.log`、`bug001-full-after.log`。
 - 维护者复测：重新运行原验收环境的全量 Go 测试，核对该测试及清理退出成功。
+- 收尾审查补充：规范化前拒绝根路径自身为链接或非目录，避免将链接目标当作待回收目录；对应回归同时核对拒绝后链接仍在。
+- 补充验证：短路径环境 `go test -count=1 -run 'TestRecycleRejectsEscapingLink|TestStaticAssetsAndSPAFallback' -json ./internal/testutil ./internal/integration` 两项通过、退出0，证据 `bug001-root-guard.log`。全量 Go vet 退出0。
 
 ## BUG-002：非建档者残留删除警示
 
@@ -43,3 +45,5 @@
 - 浏览器：BUG-002 四角色12条断言、BUG-003 权限与降权113条断言通过；均为独立无头 Edge 和合成内存数据，不接触维护者测试库。
 - 最终证据：`.artifacts/acceptance-fixes/types-final.log`、`biome-final.log`、`guardrails-final.log`、`build-final.log`。
 - 4项问题各自验证后单独提交；维护者人工复测仍需填写原验收清单。报告中的真实手机/PWA、外部日历及 Linux 专项未被本次修复结果替代。
+- 本机运行状态：新前端已构建到 `%LOCALAPPDATA%\BabylogTest\20261208-140157\web-acceptance-fixes-20261208`；自动审批拒绝停止旧服务并切换目录（仅返回 blocked by policy），该更新没有执行，21116服务仍为原版本。
+- 清理：本轮 Go 工作目录、前端临时验证脚本及浏览器目录、失败复现遗留夹具均经链接审查后移入回收站；构建产物保留用于维护者复测。
