@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { ClipboardList } from 'lucide-react';
 import { BreastfeedingTimerCard } from '@/components/breastfeeding/timer-card';
+import { MilkStashSection } from '@/components/feeding/milk-stash-section';
 import { SolidsAllergenCard } from '@/components/feeding/solids-allergen-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { Button } from '@/components/ui/button';
@@ -67,6 +68,7 @@ function FeedingPage() {
   return (
     <div className="flex flex-col gap-4">
       <BreastfeedingTimerCard />
+      <MilkStashSection />
       <SolidsAllergenCard />
       <RecordListPage
         category="feeding"

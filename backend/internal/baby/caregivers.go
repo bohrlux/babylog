@@ -71,7 +71,7 @@ func AllowsAction(role, method, path string) bool {
 	if strings.HasPrefix(path, "/caregivers") || strings.HasPrefix(path, "/invitations") || path == "/vaccines/default-clinic" {
 		return canManage(role)
 	}
-	for _, prefix := range []string{"/records", "/vaccines", "/reminders", "/sleep-session", "/breastfeeding-session"} {
+	for _, prefix := range []string{"/records", "/vaccines", "/reminders", "/sleep-session", "/breastfeeding-session", "/milk-stash"} {
 		if path == prefix || strings.HasPrefix(path, prefix+"/") {
 			return role != "viewer"
 		}

@@ -36,7 +36,8 @@ func (a *Attribution) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
-func (a *Attribution) markEditor(ctx context.Context) {
+// MarkEditor 在更新记录事务中同步最后修改人身份，供记录与相关子领域表共用。
+func (a *Attribution) MarkEditor(ctx context.Context) {
 	actor, ok := ctx.Value(actorKey{}).(recordActor)
 	if ok && actor.id > 0 {
 		a.UpdatedByID = &actor.id

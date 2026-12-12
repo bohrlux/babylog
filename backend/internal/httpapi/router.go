@@ -14,6 +14,7 @@ import (
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/database"
 	"github.com/nt1r/babylog/backend/internal/export"
+	"github.com/nt1r/babylog/backend/internal/milkstash"
 	"github.com/nt1r/babylog/backend/internal/notifications"
 	"github.com/nt1r/babylog/backend/internal/records"
 	"github.com/nt1r/babylog/backend/internal/reminders"
@@ -54,6 +55,7 @@ func NewRouter(opts Options) *gin.Engine {
 	vaccineStore := vaccines.NewStore(gormDB).WithClock(clock)
 	reminderStore := reminders.NewStore(gormDB).WithClock(clock)
 	notifStore := notifications.NewStore(gormDB, nil).WithClock(clock)
+	milkStashStore := milkstash.NewStore(gormDB).WithClock(clock)
 
 	r := gin.New()
 	r.RedirectTrailingSlash = false
@@ -126,6 +128,9 @@ func NewRouter(opts Options) *gin.Engine {
 
 					notifH := newNotificationsHandler(notifStore, logger)
 					notifH.registerRoutes(babyGroup.Group("/notifications"))
+
+					milkStashH := newMilkStashHandler(milkStashStore, logger)
+					milkStashH.registerRoutes(babyGroup.Group("/milk-stash"))
 				}
 			}
 		}

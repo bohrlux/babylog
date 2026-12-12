@@ -301,8 +301,8 @@ func updateRecord[T any](s *Store, ctx context.Context, babyID, id int64, cols [
 			return err
 		}
 		apply(&rec)
-		if attributed, ok := any(&rec).(interface{ markEditor(context.Context) }); ok {
-			attributed.markEditor(ctx)
+		if attributed, ok := any(&rec).(interface{ MarkEditor(context.Context) }); ok {
+			attributed.MarkEditor(ctx)
 			cols = append(append([]string{}, cols...), "updated_by_id", "updated_by")
 		}
 		return tx.Model(&rec).Select(cols).Updates(&rec).Error
@@ -484,6 +484,33 @@ func (s *Store) CreateFeeding(ctx context.Context, babyID int64, in FeedingInput
 	}
 	rec := buildFeedingRecord(babyID, clean, timeutil.FormatUTC(now))
 	if err := s.db.WithContext(ctx).Create(&rec).Error; err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// CreateBottleBreastTx 在调用方既有事务内原子写入一笔瓶喂母乳记录，供母乳库存消耗等跨领域流程复用。
+func CreateBottleBreastTx(
+	ctx context.Context,
+	tx *gorm.DB,
+	babyID int64,
+	amountML int,
+	recordedAt string,
+	note string,
+	now time.Time,
+) (*FeedingRecord, error) {
+	clean, err := validateFeeding(FeedingInput{
+		Subtype:     FeedingSubtypeBreast,
+		FeedingMode: strPtr(FeedingModeBottle),
+		AmountML:    &amountML,
+		RecordedAt:  recordedAt,
+		Note:        note,
+	}, now)
+	if err != nil {
+		return nil, err
+	}
+	rec := buildFeedingRecord(babyID, clean, timeutil.FormatUTC(now))
+	if err := tx.WithContext(ctx).Create(&rec).Error; err != nil {
 		return nil, err
 	}
 	return &rec, nil

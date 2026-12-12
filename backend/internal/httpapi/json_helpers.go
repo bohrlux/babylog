@@ -18,6 +18,7 @@ import (
 	"github.com/nt1r/babylog/backend/internal/baby"
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/export"
+	"github.com/nt1r/babylog/backend/internal/milkstash"
 	"github.com/nt1r/babylog/backend/internal/notifications"
 	"github.com/nt1r/babylog/backend/internal/records"
 	"github.com/nt1r/babylog/backend/internal/reminders"
@@ -142,6 +143,7 @@ func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 		exportValErr    *export.ValidationError
 		reminderValErr  *reminders.ValidationError
 		notifValErr     *notifications.ValidationError
+		milkValErr      *milkstash.ValidationError
 	)
 	switch {
 	case errors.Is(err, records.ErrSleepSessionConflict):
@@ -168,15 +170,18 @@ func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": exportValErr.Error()})
 	case errors.As(err, &notifValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": notifValErr.Error()})
+	case errors.As(err, &milkValErr):
+		c.JSON(http.StatusBadRequest, gin.H{"error": milkValErr.Error()})
 	case errors.Is(err, auth.ErrAdminProtected), errors.Is(err, vaccines.ErrCannotDeleteNIP):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, auth.ErrUserNotFound),
 		errors.Is(err, baby.ErrNotFound),
 		errors.Is(err, records.ErrNotFound),
 		errors.Is(err, vaccines.ErrNotFound),
-		errors.Is(err, notifications.ErrNotFound):
+		errors.Is(err, notifications.ErrNotFound),
+		errors.Is(err, milkstash.ErrNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
-	case errors.Is(err, auth.ErrUsernameExists), errors.Is(err, vaccines.ErrTemplateAlreadyAdded):
+	case errors.Is(err, auth.ErrUsernameExists), errors.Is(err, vaccines.ErrTemplateAlreadyAdded), errors.Is(err, milkstash.ErrConflict):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	default:
 		logger.Error(op+" failed", "error", err)
