@@ -113,6 +113,9 @@ func NewRouter(opts Options) *gin.Engine {
 					dashGroup.GET("/summary", dashH.getSummary)
 					dashGroup.GET("/trends", dashH.getTrends)
 
+					visitSummaryH := newVisitSummaryHandler(recordStore, logger)
+					visitSummaryH.registerRoutes(babyGroup.Group("/health"))
+
 					expH := newExportHandler(exportSvc, logger)
 					babyGroup.GET("/export/xlsx", expH.exportXLSX)
 

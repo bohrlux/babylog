@@ -59,6 +59,7 @@ export function invalidateBabyDomain(queryClient: QueryClient, babyId: number, s
   switch (scope) {
     case 'records':
       void queryClient.invalidateQueries({ queryKey: ['babies', babyId, 'handoff'] });
+      void queryClient.invalidateQueries({ queryKey: ['babies', babyId, 'health'] });
       void queryClient.invalidateQueries({ queryKey: babyRecordsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyRecordDefaultsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyDashboardQueryKey(babyId) });

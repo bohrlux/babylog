@@ -1,6 +1,7 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { Pill, Zap } from 'lucide-react';
+import { createFileRoute, Link } from '@tanstack/react-router';
+import { FileHeart, Pill, Zap } from 'lucide-react';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
+import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { useOneTapRecord } from '@/hooks/use-one-tap-record';
 import { CLINICAL_HEALTH_SUBTYPE_OPTIONS, HEALTH_SUBTYPE_LABELS, RECORD_CATEGORY_META } from '@/lib/categories';
@@ -119,6 +120,12 @@ function HealthPage() {
         icon={META.icon}
         badgeClassName={META.softClass}
         createButtonLabel={META.createLabel}
+        secondaryHeaderAction={
+          <Button type="button" variant="outline" size="sm" render={<Link to="/visit-summary" />} nativeButton={false}>
+            <FileHeart className="size-4" />
+            就医速览
+          </Button>
+        }
         defaultRange="30d"
         allSubtypeFilter="temperature,medicine"
         subtypeTabs={SUBTYPE_TABS}

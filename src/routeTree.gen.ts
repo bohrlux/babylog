@@ -26,6 +26,7 @@ import { Route as AppRemindersRouteImport } from './routes/_app/reminders'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppSleepRouteImport } from './routes/_app/sleep'
 import { Route as AppVaccinesRouteImport } from './routes/_app/vaccines'
+import { Route as AppVisitSummaryRouteImport } from './routes/_app/visit-summary'
 import { Route as AppAdminUsersRouteImport } from './routes/_app/admin.users'
 
 const IndexRoute = IndexRouteImport.update({
@@ -112,6 +113,11 @@ const AppVaccinesRoute = AppVaccinesRouteImport.update({
   path: '/vaccines',
   getParentRoute: () => AppRoute,
 } as any)
+const AppVisitSummaryRoute = AppVisitSummaryRouteImport.update({
+  id: '/visit-summary',
+  path: '/visit-summary',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
   id: '/admin/users',
   path: '/admin/users',
@@ -135,6 +141,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof AppSettingsRoute
   '/sleep': typeof AppSleepRoute
   '/vaccines': typeof AppVaccinesRoute
+  '/visit-summary': typeof AppVisitSummaryRoute
   '/admin/users': typeof AppAdminUsersRoute
 }
 export interface FileRoutesByTo {
@@ -154,6 +161,7 @@ export interface FileRoutesByTo {
   '/settings': typeof AppSettingsRoute
   '/sleep': typeof AppSleepRoute
   '/vaccines': typeof AppVaccinesRoute
+  '/visit-summary': typeof AppVisitSummaryRoute
   '/admin/users': typeof AppAdminUsersRoute
 }
 export interface FileRoutesById {
@@ -175,6 +183,7 @@ export interface FileRoutesById {
   '/_app/settings': typeof AppSettingsRoute
   '/_app/sleep': typeof AppSleepRoute
   '/_app/vaccines': typeof AppVaccinesRoute
+  '/_app/visit-summary': typeof AppVisitSummaryRoute
   '/_app/admin/users': typeof AppAdminUsersRoute
 }
 export interface FileRouteTypes {
@@ -196,6 +205,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sleep'
     | '/vaccines'
+    | '/visit-summary'
     | '/admin/users'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/sleep'
     | '/vaccines'
+    | '/visit-summary'
     | '/admin/users'
   id:
     | '__root__'
@@ -235,6 +246,7 @@ export interface FileRouteTypes {
     | '/_app/settings'
     | '/_app/sleep'
     | '/_app/vaccines'
+    | '/_app/visit-summary'
     | '/_app/admin/users'
   fileRoutesById: FileRoutesById
 }
@@ -368,6 +380,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppVaccinesRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/visit-summary': {
+      id: '/_app/visit-summary'
+      path: '/visit-summary'
+      fullPath: '/visit-summary'
+      preLoaderRoute: typeof AppVisitSummaryRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/_app/admin/users': {
       id: '/_app/admin/users'
       path: '/admin/users'
@@ -390,6 +409,7 @@ interface AppRouteChildren {
   AppSettingsRoute: typeof AppSettingsRoute
   AppSleepRoute: typeof AppSleepRoute
   AppVaccinesRoute: typeof AppVaccinesRoute
+  AppVisitSummaryRoute: typeof AppVisitSummaryRoute
   AppAdminUsersRoute: typeof AppAdminUsersRoute
 }
 
@@ -405,6 +425,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppSettingsRoute: AppSettingsRoute,
   AppSleepRoute: AppSleepRoute,
   AppVaccinesRoute: AppVaccinesRoute,
+  AppVisitSummaryRoute: AppVisitSummaryRoute,
   AppAdminUsersRoute: AppAdminUsersRoute,
 }
 
