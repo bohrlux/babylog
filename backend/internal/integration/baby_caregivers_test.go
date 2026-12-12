@@ -86,7 +86,7 @@ func TestBabyCaregiversInviteAndRevoke(t *testing.T) {
 	}
 	defer func() { _ = db.Close() }()
 	admin := newBackupHTTPClient(t, db, true)
-	owner, _ := careUser(t, admin, "care-owner")
+	owner, ownerID := careUser(t, admin, "care-owner")
 	caregiver, caregiverID := careUser(t, admin, "care-member")
 	babyID, otherID := saveBaby(t, owner), saveBaby(t, owner)
 	base := fmt.Sprintf("/api/babies/%d", babyID)
@@ -94,9 +94,42 @@ func TestBabyCaregiversInviteAndRevoke(t *testing.T) {
 	admin.require(t, "GET", base+"/records/defaults", nil, 404)
 	caregiver.require(t, "GET", base+"/records/defaults", nil, 404)
 	invitation := careInvite(t, owner, babyID, "care-member", "recorder")
+	// 验证建档者发出邀请列表与受邀人收件箱均包含该待处理邀请。
+	ownerInvsResp := owner.require(t, "GET", base+"/invitations", nil, 200)
+	var ownerInvs struct {
+		Invitations []baby.CareInvitation `json:"invitations"`
+	}
+	if json.Unmarshal(ownerInvsResp.Body.Bytes(), &ownerInvs) != nil || len(ownerInvs.Invitations) != 1 || ownerInvs.Invitations[0].ID != invitation || ownerInvs.Invitations[0].TargetName != "care-member" {
+		t.Fatal("宝宝发出邀请列表返回异常")
+	}
+	inboxResp := caregiver.require(t, "GET", "/api/care-invitations", nil, 200)
+	var inbox struct {
+		Invitations []baby.CareInvitation `json:"invitations"`
+	}
+	if json.Unmarshal(inboxResp.Body.Bytes(), &inbox) != nil || len(inbox.Invitations) != 1 || inbox.Invitations[0].ID != invitation || inbox.Invitations[0].BabyName == "" {
+		t.Fatal("受邀人收件箱返回异常")
+	}
 	admin.require(t, "POST", fmt.Sprintf("/api/care-invitations/%d/accept", invitation), map[string]any{}, 404)
 	careAccept(t, caregiver, invitation, "accepted")
 	careAccept(t, caregiver, invitation, "accepted")
+	// 接受后建档者与照护者均可查看成员列表，仅记录角色无权查看邀请管理且不可重复邀请既有成员。
+	for _, viewerOrOwner := range []backupHTTPClient{owner, caregiver} {
+		membersResp := viewerOrOwner.require(t, "GET", base+"/caregivers", nil, 200)
+		var members struct {
+			Caregivers []baby.Caregiver `json:"caregivers"`
+		}
+		if json.Unmarshal(membersResp.Body.Bytes(), &members) != nil || len(members.Caregivers) != 2 {
+			t.Fatal("宝宝照护者列表成员数量异常")
+		}
+	}
+	deniedInvs := caregiver.require(t, "GET", base+"/invitations", nil, 403)
+	var deniedInvsBody struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(deniedInvs.Body.Bytes(), &deniedInvsBody) != nil || deniedInvsBody.Code != "BABY_READ_ONLY" {
+		t.Fatal("非管理角色查询宝宝邀请未返回只读权限码")
+	}
+	owner.require(t, "POST", base+"/invitations", map[string]string{"username": "care-member", "role": "viewer"}, 409)
 	r := caregiver.require(t, "GET", "/api/babies", nil, 200)
 	var listed struct {
 		Babies []baby.Profile `json:"babies"`
@@ -112,6 +145,20 @@ func TestBabyCaregiversInviteAndRevoke(t *testing.T) {
 		t.Fatal("新记录来源未持久化")
 	}
 	// 2. 撤回返回后拒绝后续访问；重复接受只报告已撤回，不能重新插入授权。
+	// 验证不可移除建档者、不可取消已接受邀请，且非法路径编号与邀请参数返回对应 400。
+	removeSelf := owner.require(t, "DELETE", fmt.Sprintf("%s/caregivers/%d", base, ownerID), nil, 403)
+	var removeSelfBody struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(removeSelf.Body.Bytes(), &removeSelfBody) != nil || removeSelfBody.Code != "BABY_READ_ONLY" {
+		t.Fatal("尝试移除建档者未返回只读拒绝")
+	}
+	owner.require(t, "POST", fmt.Sprintf("%s/invitations/%d/cancel", base, invitation), map[string]any{}, 409)
+	caregiver.require(t, "POST", "/api/care-invitations/abc/accept", map[string]any{}, 400)
+	owner.require(t, "POST", base+"/invitations/abc/cancel", map[string]any{}, 400)
+	owner.require(t, "DELETE", base+"/caregivers/abc", nil, 400)
+	owner.require(t, "POST", base+"/invitations", map[string]string{"username": "", "role": "viewer"}, 400)
+	owner.require(t, "POST", base+"/invitations", map[string]string{"username": "care-member", "role": "invalid"}, 400)
 	owner.require(t, "DELETE", fmt.Sprintf("%s/caregivers/%d", base, caregiverID), nil, 200)
 	for _, method := range []string{"GET", "POST"} {
 		response := caregiver.require(t, method, path, saveInput(), 404)
@@ -252,13 +299,33 @@ func TestBabyCaregiversInvitationGuards(t *testing.T) {
 	base := fmt.Sprintf("/api/babies/%d", babyID)
 	// 1. 取消邀请以及移除发起者后，旧邀请失去授予权限资格。
 	cancelled := careInvite(t, admin, babyID, "invite-target", "viewer")
+	admin.require(t, "POST", base+"/invitations", map[string]string{"username": "invite-target", "role": "recorder"}, 409)
+	admin.require(t, "POST", fmt.Sprintf("%s/invitations/999999/cancel", base), map[string]any{}, 404)
 	admin.require(t, "POST", fmt.Sprintf("%s/invitations/%d/cancel", base, cancelled), map[string]any{}, 200)
+	inboxEmptyResp := target.require(t, "GET", "/api/care-invitations", nil, 200)
+	var inboxEmpty struct {
+		Invitations []baby.CareInvitation `json:"invitations"`
+	}
+	if json.Unmarshal(inboxEmptyResp.Body.Bytes(), &inboxEmpty) != nil || len(inboxEmpty.Invitations) != 0 {
+		t.Fatal("取消邀请后受邀人收件箱应为空")
+	}
 	target.require(t, "POST", fmt.Sprintf("/api/care-invitations/%d/accept", cancelled), map[string]any{}, 409)
 	careAccept(t, manager, careInvite(t, admin, babyID, "invite-manager", "manager"), "accepted")
 	pending := careInvite(t, manager, babyID, "invite-target", "recorder")
 	admin.require(t, "DELETE", fmt.Sprintf("%s/caregivers/%d", base, managerID), nil, 200)
 	target.require(t, "POST", fmt.Sprintf("/api/care-invitations/%d/accept", pending), map[string]any{}, 409)
+	// 验证邀请者账号被管理员停用后，其此前发出的待处理邀请不可再被接受。
+	disabledMgr, disabledMgrID := careUser(t, admin, "invite-disabled-mgr")
+	careAccept(t, disabledMgr, careInvite(t, admin, babyID, "invite-disabled-mgr", "manager"), "accepted")
+	disabledPending := careInvite(t, disabledMgr, babyID, "invite-target", "viewer")
+	admin.require(t, "PATCH", fmt.Sprintf("/api/admin/users/%d", disabledMgrID), map[string]any{"disabled": true}, 200)
+	target.require(t, "POST", fmt.Sprintf("/api/care-invitations/%d/accept", disabledPending), map[string]any{}, 409)
 	var count int64
+	db.Gorm().Table("baby_caregivers").Count(&count)
+	if count != 1 {
+		t.Fatal("停用邀请者的待处理邀请不应为受邀人新增授权")
+	}
+	admin.require(t, "DELETE", fmt.Sprintf("%s/caregivers/%d", base, disabledMgrID), nil, 200)
 	db.Gorm().Table("baby_caregivers").Count(&count)
 	if count != 0 {
 		t.Fatal("取消或撤回后仍有授权")

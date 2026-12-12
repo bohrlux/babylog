@@ -211,4 +211,15 @@ func TestMilkStashPermissionsConflictsAndValidationGuards(t *testing.T) {
 	}).RequireError(t, http.StatusBadRequest, "")
 
 	ownerClient.Get(t, stashURL+"?status=bad").RequireError(t, http.StatusBadRequest, "")
+
+	// 补充更新/消耗/删除接口的非法编号(400)、不存在记录(404)与畸形 JSON 校验。
+	ownerClient.Put(t, stashURL+"/abc", milkstash.UpdateInput{PumpedAt: bag.PumpedAt, AmountML: 120, Storage: milkstash.StorageFridge, Status: milkstash.StatusInStock}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Post(t, stashURL+"/abc/consume", milkstash.ConsumeInput{}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Delete(t, stashURL+"/abc").RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Put(t, stashURL+"/999999", milkstash.UpdateInput{PumpedAt: bag.PumpedAt, AmountML: 120, Storage: milkstash.StorageFridge, Status: milkstash.StatusInStock}).RequireError(t, http.StatusNotFound, "")
+	ownerClient.Post(t, stashURL+"/999999/consume", milkstash.ConsumeInput{}).RequireError(t, http.StatusNotFound, "")
+	ownerClient.Delete(t, stashURL+"/999999").RequireError(t, http.StatusNotFound, "")
+	ownerClient.DoRaw(t, http.MethodPost, stashURL, "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.DoRaw(t, http.MethodPut, fmt.Sprintf("%s/%d", stashURL, bag.ID), "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.DoRaw(t, http.MethodPost, fmt.Sprintf("%s/%d/consume", stashURL, bag.ID), "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
 }

@@ -215,4 +215,32 @@ func TestGrowthMilestonesAndCheckupsPermissionsAndValidationGuards(t *testing.T)
 	ownerClient.Post(t, msBase+"?tz=Invalid/Zone", growth.MilestoneInput{
 		Category: growth.CategorySocial, Title: "时区校验", AchievedDate: "2026-11-20",
 	}).RequireError(t, http.StatusBadRequest, "")
+
+	// 补充更新/删除接口的非法编号(400)、不存在记录(404)、非法时区与畸形 JSON 校验。
+	ownerClient.Put(t, msBase+"/abc", growth.MilestoneInput{Category: growth.CategorySocial, Title: "占位", AchievedDate: "2026-11-20"}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Delete(t, msBase+"/abc").RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Put(t, chkBase+"/abc", growth.CheckupInput{CheckupDate: "2026-11-20", Summary: "占位"}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Delete(t, chkBase+"/abc").RequireError(t, http.StatusBadRequest, "")
+
+	ownerClient.Put(t, msBase+"/999999", growth.MilestoneInput{Category: growth.CategorySocial, Title: "占位", AchievedDate: "2026-11-20"}).RequireError(t, http.StatusNotFound, "")
+	ownerClient.Delete(t, msBase+"/999999").RequireError(t, http.StatusNotFound, "")
+	ownerClient.Put(t, chkBase+"/999999", growth.CheckupInput{CheckupDate: "2026-11-20", Summary: "占位"}).RequireError(t, http.StatusNotFound, "")
+	ownerClient.Delete(t, chkBase+"/999999").RequireError(t, http.StatusNotFound, "")
+
+	ownerClient.Put(t, fmt.Sprintf("%s/%d?tz=Invalid/Zone", msBase, m.ID), growth.MilestoneInput{Category: growth.CategorySocial, Title: "认人", AchievedDate: "2026-11-20"}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Post(t, chkBase+"?tz=Invalid/Zone", growth.CheckupInput{CheckupDate: "2026-11-20", Summary: "正常"}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Put(t, fmt.Sprintf("%s/%d?tz=Invalid/Zone", chkBase, c.ID), growth.CheckupInput{CheckupDate: "2026-11-20", Summary: "正常"}).RequireError(t, http.StatusBadRequest, "")
+
+	ownerClient.DoRaw(t, http.MethodPost, msBase, "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.DoRaw(t, http.MethodPut, fmt.Sprintf("%s/%d", msBase, m.ID), "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.DoRaw(t, http.MethodPost, chkBase, "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.DoRaw(t, http.MethodPut, fmt.Sprintf("%s/%d", chkBase, c.ID), "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+
+	ownerClient.Put(t, fmt.Sprintf("%s/%d", msBase, m.ID), growth.MilestoneInput{Category: "bad_cat", Title: "改坏分类", AchievedDate: "2026-11-20"}).RequireError(t, http.StatusBadRequest, "")
+	ownerClient.Put(t, fmt.Sprintf("%s/%d", chkBase, c.ID), growth.CheckupInput{CheckupDate: "2026-11-20", Summary: "正常", NextCheckupDate: &sameDay}).RequireError(t, http.StatusBadRequest, "")
+	gotM := FirstRow[growth.Milestone](t, app, "id = ?", m.ID)
+	gotC := FirstRow[growth.Checkup](t, app, "id = ?", c.ID)
+	if gotM.Title != "认人" || gotC.NextCheckupDate != nil {
+		t.Fatalf("非法更新后原里程碑或儿保记录不应被改写：m=%+v c=%+v", gotM, gotC)
+	}
 }

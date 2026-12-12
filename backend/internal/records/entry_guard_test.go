@@ -534,3 +534,58 @@ func TestEntryGuardEditDirtyFieldScope(t *testing.T) {
 		t.Fatalf("生长记录不应触发 Entry Guard，实际 dup=%v out=%v", dup, out)
 	}
 }
+
+func TestEntryGuardDomainSummariesAndHelpers(t *testing.T) {
+	// 验证浮点指针相等辅助函数（双 nil、单 nil、相等与不等）。
+	if !equalFloatPtr(nil, nil) {
+		t.Fatal("双 nil 浮点指针应判定相等")
+	}
+	if equalFloatPtr(floatPtrVal(36.8), nil) || equalFloatPtr(nil, floatPtrVal(36.8)) {
+		t.Fatal("单侧 nil 浮点指针不应判定相等")
+	}
+	if !equalFloatPtr(floatPtrVal(36.8), floatPtrVal(36.8)) || equalFloatPtr(floatPtrVal(36.8), floatPtrVal(37.2)) {
+		t.Fatal("浮点指针值比较结果异常")
+	}
+
+	// 验证亲喂侧别标签、喂养/护理/健康中文摘要全部子类型与空值分支。
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"侧别-空", breastSideLabelCN(nil), ""},
+		{"侧别-左", breastSideLabelCN(strPtr(BreastSideLeft)), "左侧"},
+		{"侧别-右", breastSideLabelCN(strPtr(BreastSideRight)), "右侧"},
+		{"侧别-双", breastSideLabelCN(strPtr(BreastSideBoth)), "双侧"},
+		{"侧别-未知", breastSideLabelCN(strPtr("other")), ""},
+		{"喂养-配方奶含奶量", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeFormula, AmountML: intPtrVal(120)}), "配方奶 120 ml"},
+		{"喂养-配方奶无奶量", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeFormula}), "配方奶"},
+		{"喂养-瓶喂含奶量", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeBottle), AmountML: intPtrVal(90)}), "瓶喂母乳 90 ml"},
+		{"喂养-瓶喂无奶量", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeBottle)}), "瓶喂母乳"},
+		{"喂养-亲喂含时长", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeDirect), BreastSide: strPtr(BreastSideLeft), DurationMin: intPtrVal(18)}), "亲喂左侧 18 分钟"},
+		{"喂养-亲喂无时长", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeDirect), BreastSide: strPtr(BreastSideRight)}), "亲喂右侧"},
+		{"喂养-母乳未知方式", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeBreast}), "母乳"},
+		{"喂养-辅食含名称", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr(" 米粉 ")}), "辅食 米粉"},
+		{"喂养-辅食无名称", formatFeedingSummary(FeedingInput{Subtype: FeedingSubtypeSolid}), "辅食"},
+		{"喂养-未知子类型", formatFeedingSummary(FeedingInput{Subtype: "other"}), "喂养"},
+		{"护理-嘘嘘", formatCareSummary(CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr(DiaperKindPee)}), "嘘嘘"},
+		{"护理-便便", formatCareSummary(CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr(DiaperKindPoop)}), "便便"},
+		{"护理-混合尿布", formatCareSummary(CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr(DiaperKindBoth)}), "嘘嘘 + 便便"},
+		{"护理-尿布未知", formatCareSummary(CareInput{Subtype: CareSubtypeDiaper}), "换尿布"},
+		{"护理-洗澡", formatCareSummary(CareInput{Subtype: CareSubtypeBath}), "洗澡"},
+		{"护理-自定义含标题", formatCareSummary(CareInput{Subtype: CareSubtypeOther, CareTitle: strPtr(" 抚触 ")}), "抚触"},
+		{"护理-自定义无标题", formatCareSummary(CareInput{Subtype: CareSubtypeOther}), "其他护理"},
+		{"护理-未知子类型", formatCareSummary(CareInput{Subtype: "swim"}), "护理"},
+		{"健康-体温含数值", formatHealthSummary(HealthInput{Subtype: HealthSubtypeTemperature, TemperatureC: floatPtrVal(38.4)}), "体温 38.4 ℃"},
+		{"健康-体温无数值", formatHealthSummary(HealthInput{Subtype: HealthSubtypeTemperature}), "体温"},
+		{"健康-用药含药名", formatHealthSummary(HealthInput{Subtype: HealthSubtypeMedicine, MedicineName: strPtr(" 维生素 D3 ")}), "维生素 D3"},
+		{"健康-用药无药名", formatHealthSummary(HealthInput{Subtype: HealthSubtypeMedicine}), "用药"},
+		{"健康-其他子类型", formatHealthSummary(HealthInput{Subtype: HealthSubtypeGrowth}), "健康记录"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Fatalf("%s: 期望 %q，实际 %q", tc.name, tc.want, tc.got)
+			}
+		})
+	}
+}

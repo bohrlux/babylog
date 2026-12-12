@@ -1,6 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # 仅由 remote-check.ps1 上传到隔离目录执行；不读取远程个人配置或项目凭据。
-set -euo pipefail
+set -eu
 umask 077
 task="$1"
 target="$2"
@@ -8,7 +8,7 @@ scope="$3"
 package="${4:-}"
 run_root="$PWD"
 mkdir -p results
-exec > >(tee results/run.log) 2>&1
+exec >results/run.log 2>&1
 stage=preflight
 finish() {
   result=$?
@@ -51,7 +51,7 @@ elif [ "$scope" = linux-resources ]; then
 else
   mkdir source
   tar -xf source.tar -C source
-  cd source
+  cd source || exit 1
   command -v python3 >/dev/null
   [ "$(node --version)" = "v$(tr -d '\r\n' <.node-version)" ] || { echo 'Node 版本不匹配'; exit 1; }
   required_pnpm=$(node -p 'JSON.parse(require("fs").readFileSync("package.json","utf8")).packageManager.split("@")[1]')

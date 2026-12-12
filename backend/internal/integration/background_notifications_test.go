@@ -353,6 +353,15 @@ func TestNotificationsPermissionAndValidationGuards(t *testing.T) {
 	for _, bad := range badInputs {
 		owner.Post(t, baseURL, bad).RequireError(t, http.StatusBadRequest, "")
 	}
+	// 补充更新/删除/测试接口的非法编号(400)、不存在记录(404)与畸形 JSON 校验。
+	owner.Put(t, baseURL+"/abc", valid).RequireError(t, http.StatusBadRequest, "")
+	owner.Delete(t, baseURL+"/abc").RequireError(t, http.StatusBadRequest, "")
+	owner.Post(t, baseURL+"/abc/test", nil).RequireError(t, http.StatusBadRequest, "")
+	owner.Put(t, baseURL+"/999999", valid).RequireError(t, http.StatusNotFound, "")
+	owner.Delete(t, baseURL+"/999999").RequireError(t, http.StatusNotFound, "")
+	owner.Post(t, baseURL+"/999999/test", nil).RequireError(t, http.StatusNotFound, "")
+	owner.DoRaw(t, http.MethodPost, baseURL, "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
+	owner.DoRaw(t, http.MethodPut, baseURL+"/1", "application/json", []byte("{bad")).RequireError(t, http.StatusBadRequest, "")
 	if got := CountRows[notifications.Channel](t, app, "baby_id = ?", b.ID); got != 1 {
 		t.Fatalf("非法通道被拒后预期保持 1 条，实际 %d 条", got)
 	}

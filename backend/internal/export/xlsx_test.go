@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nt1r/babylog/backend/internal/records"
 	"github.com/nt1r/babylog/backend/internal/timeutil"
 )
 
@@ -192,5 +193,62 @@ func TestBuildExportWorkbookValidation(t *testing.T) {
 				t.Fatalf("合法参数应生成非空日期键与分类列表：%+v", q)
 			}
 		})
+	}
+}
+
+func TestExportDisplayFormatters(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+
+	for _, tc := range []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"亲喂侧别-空", formatBreastSide(nil), ""},
+		{"亲喂侧别-左", formatBreastSide(strPtr(records.BreastSideLeft)), "左侧"},
+		{"亲喂侧别-右", formatBreastSide(strPtr(records.BreastSideRight)), "右侧"},
+		{"亲喂侧别-双", formatBreastSide(strPtr(records.BreastSideBoth)), "双侧"},
+		{"亲喂侧别-未知", formatBreastSide(strPtr("custom")), "custom"},
+		{"辅食接受度-空", formatAcceptance(nil), ""},
+		{"辅食接受度-爱吃", formatAcceptance(strPtr(records.AcceptanceLike)), "爱吃"},
+		{"辅食接受度-一般", formatAcceptance(strPtr(records.AcceptanceNeutral)), "一般"},
+		{"辅食接受度-抗拒", formatAcceptance(strPtr(records.AcceptanceDislike)), "抗拒"},
+		{"辅食接受度-未知", formatAcceptance(strPtr("other")), "other"},
+		{"尿布类型-空", formatDiaperKind(nil), ""},
+		{"尿布类型-嘘嘘", formatDiaperKind(strPtr(records.DiaperKindPee)), "嘘嘘"},
+		{"尿布类型-便便", formatDiaperKind(strPtr(records.DiaperKindPoop)), "便便"},
+		{"尿布类型-混合", formatDiaperKind(strPtr(records.DiaperKindBoth)), "嘘嘘 + 便便"},
+		{"尿布类型-未知", formatDiaperKind(strPtr("extra")), "extra"},
+		{"便便性状-空", formatStoolConsistency(nil), ""},
+		{"便便性状-稀水", formatStoolConsistency(strPtr(records.StoolConsistencyWatery)), "稀水"},
+		{"便便性状-软便", formatStoolConsistency(strPtr(records.StoolConsistencySoft)), "软便"},
+		{"便便性状-成型", formatStoolConsistency(strPtr(records.StoolConsistencyFormed)), "成型"},
+		{"便便性状-偏干", formatStoolConsistency(strPtr(records.StoolConsistencyHard)), "偏干"},
+		{"便便性状-未知", formatStoolConsistency(strPtr("other")), "other"},
+		{"便便颜色-空", formatStoolColor(nil), ""},
+		{"便便颜色-黄", formatStoolColor(strPtr(records.StoolColorYellow)), "黄色"},
+		{"便便颜色-绿", formatStoolColor(strPtr(records.StoolColorGreen)), "绿色"},
+		{"便便颜色-棕", formatStoolColor(strPtr(records.StoolColorBrown)), "棕色"},
+		{"便便颜色-异常", formatStoolColor(strPtr(records.StoolColorAbnormal)), "异常色"},
+		{"便便颜色-未知", formatStoolColor(strPtr("black")), "black"},
+		{"文件名片段-保留常规字符", sanitizeFilenameSegment("  小汤圆/\\:*?\"<>|;\n  "), "小汤圆"},
+		{"文件名片段-全非法归空", sanitizeFilenameSegment("///;"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.got != tc.want {
+				t.Fatalf("%s: 期望 %q，实际 %q", tc.name, tc.want, tc.got)
+			}
+		})
+	}
+
+	shanghai, err := timeutil.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("加载上海时区失败：%v", err)
+	}
+	if d, tm := formatLocalDateAndTime("2026-11-22T18:30:00Z", shanghai); d != "2026-11-23" || tm != "02:30" {
+		t.Fatalf("跨 UTC 日界线转换失败：date=%q time=%q", d, tm)
+	}
+	if d, tm := formatLocalDateAndTime("not-a-timestamp", shanghai); d != "" || tm != "" {
+		t.Fatalf("非法时间应返回空串：date=%q time=%q", d, tm)
 	}
 }

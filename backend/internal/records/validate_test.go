@@ -2,6 +2,7 @@ package records
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -471,6 +472,103 @@ func TestResolveListBounds(t *testing.T) {
 	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, _, err := store.resolveListBounds(tc.rangeRaw, tc.startRaw, tc.endRaw, shanghai)
+			assertValidationErr(t, tc.name, err)
+		})
+	}
+}
+
+func TestValidateBoundaryRejections(t *testing.T) {
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	ts := "2026-11-23T09:50:00Z"
+
+	// 1. 喂养边界拒绝（缺失/未知方式、侧别、时长、辅食名称/份量/接受度/排敏状态及非法子类型）。
+	feedingInvalid := []struct {
+		name string
+		in   FeedingInput
+	}{
+		{"备注超长", FeedingInput{Subtype: FeedingSubtypeFormula, AmountML: intPtr(90), RecordedAt: ts, Note: strings.Repeat("备", 501)}},
+		{"母乳缺少方式", FeedingInput{Subtype: FeedingSubtypeBreast, RecordedAt: ts}},
+		{"母乳未知方式", FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr("cup"), RecordedAt: ts}},
+		{"亲喂缺少侧别", FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeDirect), DurationMin: intPtr(10), RecordedAt: ts}},
+		{"亲喂非法侧别", FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeDirect), BreastSide: strPtr("middle"), DurationMin: intPtr(10), RecordedAt: ts}},
+		{"亲喂时长越界", FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeDirect), BreastSide: strPtr(BreastSideLeft), DurationMin: intPtr(181), RecordedAt: ts}},
+		{"瓶喂奶量越界", FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr(FeedingModeBottle), AmountML: intPtr(1001), RecordedAt: ts}},
+		{"辅食缺名称", FeedingInput{Subtype: FeedingSubtypeSolid, RecordedAt: ts}},
+		{"辅食名称超长", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr(strings.Repeat("米", 81)), RecordedAt: ts}},
+		{"辅食份量超长", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("米粉"), SolidAmount: strPtr(strings.Repeat("碗", 41)), RecordedAt: ts}},
+		{"辅食非法接受度", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("米粉"), Acceptance: strPtr("love"), RecordedAt: ts}},
+		{"辅食非法排敏状态", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("米粉"), Reaction: strPtr("bad"), RecordedAt: ts}},
+		{"未知喂养子类型", FeedingInput{Subtype: "water", RecordedAt: ts}},
+	}
+	for _, tc := range feedingInvalid {
+		t.Run("喂养-"+tc.name, func(t *testing.T) {
+			_, err := validateFeeding(tc.in, now)
+			assertValidationErr(t, tc.name, err)
+		})
+	}
+
+	// 2. 睡眠与护理边界拒绝。
+	for _, tc := range []struct {
+		name string
+		in   SleepInput
+	}{
+		{"非法子类型", SleepInput{Subtype: "day", StartedAt: "2026-11-23T08:00:00Z", EndedAt: ts}},
+		{"入睡未来时间", SleepInput{Subtype: SleepSubtypeNap, StartedAt: "2026-11-23T11:00:00Z", EndedAt: "2026-11-23T11:30:00Z"}},
+		{"醒来未来时间", SleepInput{Subtype: SleepSubtypeNap, StartedAt: ts, EndedAt: "2026-11-23T11:30:00Z"}},
+		{"醒来早于入睡", SleepInput{Subtype: SleepSubtypeNap, StartedAt: ts, EndedAt: "2026-11-23T09:00:00Z"}},
+		{"不足1分钟", SleepInput{Subtype: SleepSubtypeNap, StartedAt: "2026-11-23T09:50:00Z", EndedAt: "2026-11-23T09:50:20Z"}},
+		{"超过24小时", SleepInput{Subtype: SleepSubtypeNight, StartedAt: "2026-11-22T09:49:00Z", EndedAt: ts}},
+		{"备注超长", SleepInput{Subtype: SleepSubtypeNap, StartedAt: "2026-11-23T08:00:00Z", EndedAt: ts, Note: strings.Repeat("睡", 501)}},
+	} {
+		t.Run("睡眠-"+tc.name, func(t *testing.T) {
+			_, _, err := validateSleep(tc.in, now)
+			assertValidationErr(t, tc.name, err)
+		})
+	}
+
+	for _, tc := range []struct {
+		name string
+		in   CareInput
+	}{
+		{"备注超长", CareInput{Subtype: CareSubtypeBath, RecordedAt: ts, Note: strings.Repeat("洗", 501)}},
+		{"尿布非法类型", CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr("unknown"), RecordedAt: ts}},
+		{"便便非法性状", CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr(DiaperKindPoop), StoolConsistency: strPtr("bad"), RecordedAt: ts}},
+		{"便便非法颜色", CareInput{Subtype: CareSubtypeDiaper, DiaperKind: strPtr(DiaperKindPoop), StoolColor: strPtr("blue"), RecordedAt: ts}},
+		{"其他护理缺标题", CareInput{Subtype: CareSubtypeOther, CareTitle: strPtr("  "), RecordedAt: ts}},
+		{"其他护理标题超长", CareInput{Subtype: CareSubtypeOther, CareTitle: strPtr(strings.Repeat("护", 61)), RecordedAt: ts}},
+		{"未知护理子类型", CareInput{Subtype: "swim", RecordedAt: ts}},
+	} {
+		t.Run("护理-"+tc.name, func(t *testing.T) {
+			_, err := validateCare(tc.in, now)
+			assertValidationErr(t, tc.name, err)
+		})
+	}
+
+	// 3. 健康与生长记录边界拒绝（含 NaN/Inf、超限与必填缺失）。
+	for _, tc := range []struct {
+		name string
+		in   HealthInput
+	}{
+		{"备注超长", HealthInput{Subtype: HealthSubtypeTemperature, TemperatureC: floatPtr(36.8), RecordedAt: ts, Note: strings.Repeat("体", 501)}},
+		{"体温缺失", HealthInput{Subtype: HealthSubtypeTemperature, RecordedAt: ts}},
+		{"体温NaN", HealthInput{Subtype: HealthSubtypeTemperature, TemperatureC: floatPtr(math.NaN()), RecordedAt: ts}},
+		{"体温超上限", HealthInput{Subtype: HealthSubtypeTemperature, TemperatureC: floatPtr(43.5), RecordedAt: ts}},
+		{"药品缺名称", HealthInput{Subtype: HealthSubtypeMedicine, RecordedAt: ts}},
+		{"药品名称超长", HealthInput{Subtype: HealthSubtypeMedicine, MedicineName: strPtr(strings.Repeat("药", 81)), RecordedAt: ts}},
+		{"药品剂量超长", HealthInput{Subtype: HealthSubtypeMedicine, MedicineName: strPtr("D3"), MedicineDosage: strPtr(strings.Repeat("粒", 41)), RecordedAt: ts}},
+		{"生长全空", HealthInput{Subtype: HealthSubtypeGrowth, RecordedAt: ts}},
+		{"体重NaN", HealthInput{Subtype: HealthSubtypeGrowth, WeightKg: floatPtr(math.NaN()), RecordedAt: ts}},
+		{"体重越界", HealthInput{Subtype: HealthSubtypeGrowth, WeightKg: floatPtr(41.0), RecordedAt: ts}},
+		{"身高Inf", HealthInput{Subtype: HealthSubtypeGrowth, HeightCm: floatPtr(math.Inf(1)), RecordedAt: ts}},
+		{"身高越界", HealthInput{Subtype: HealthSubtypeGrowth, HeightCm: floatPtr(151.0), RecordedAt: ts}},
+		{"头围NaN", HealthInput{Subtype: HealthSubtypeGrowth, HeadCm: floatPtr(math.NaN()), RecordedAt: ts}},
+		{"头围越界", HealthInput{Subtype: HealthSubtypeGrowth, HeadCm: floatPtr(71.0), RecordedAt: ts}},
+		{"长牙缺说明", HealthInput{Subtype: HealthSubtypeTeeth, RecordedAt: ts}},
+		{"长牙说明超长", HealthInput{Subtype: HealthSubtypeTeeth, ToothNote: strPtr(strings.Repeat("牙", 81)), RecordedAt: ts}},
+		{"未知健康子类型", HealthInput{Subtype: "allergy", RecordedAt: ts}},
+	} {
+		t.Run("健康-"+tc.name, func(t *testing.T) {
+			_, err := validateHealth(tc.in, now)
 			assertValidationErr(t, tc.name, err)
 		})
 	}
