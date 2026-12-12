@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, subDays } from 'date-fns';
+import { differenceInCalendarDays, parseISO, subDays } from 'date-fns';
 import {
   AlertCircle,
   CopyPlus,
@@ -10,7 +10,7 @@ import {
   Trash2Icon,
   X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { LittleMoments } from '@/components/brand/little-moments';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
 import { ListPageCard } from '@/components/list-page-card';
@@ -25,6 +25,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { toast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { useActiveBaby } from '@/lib/baby';
 import type { RecordCategory } from '@/lib/categories';
 import {
@@ -37,9 +38,9 @@ import {
   useDeleteRecordMutation,
   useRecordListQuery,
 } from '@/lib/records';
-import { formatDateGroupLabel, formatLocalDateKey, parseLocalDateKey } from '@/lib/time';
+import { formatDateGroupLabel, formatLocalDateKey, parseLocalDateKey, splitLocalDateTime } from '@/lib/time';
 import { cn } from '@/lib/utils';
-import { useOverlayStore } from '@/stores/overlays';
+import { type ContextualDateTimeAnchor, useOverlayStore } from '@/stores/overlays';
 
 const DEFAULT_RANGE_OPTIONS: ReadonlyArray<RecordRange> = ['today', '7d', '30d', 'all'];
 
@@ -143,20 +144,68 @@ const TIMELINE_DOT_CLASS: Record<RecordCategory | 'warning' | 'destructive', str
   destructive: 'bg-destructive',
 };
 
+/**
+ * 计算按日期分组头触发「记一笔」时的上下文时间锚点：
+ * - 「今天」返回 undefined 以复用普通新建态（当前时刻且时间行默认收起）；
+ * - 历史日期依赖列表倒序契约取该组最新一条（groupItems[0]），其中睡眠取 started_at 以配对 draft.ts 的 start 锚定模式（确保落回该日），
+ *   其余三类取 recorded_at；若分组为空或时间戳异常则兜底当天 12:00。
+ */
+function resolveDayGroupAnchor<C extends RecordCategory>(
+  category: C,
+  dateKey: string,
+  groupItems: readonly RecordOf<C>[],
+): ContextualDateTimeAnchor | undefined {
+  if (dateKey === formatLocalDateKey(new Date())) {
+    return undefined;
+  }
+  const latest = groupItems[0];
+  if (!latest) {
+    return { dateStr: dateKey, timeStr: '12:00' };
+  }
+  const iso =
+    category === 'sleep'
+      ? (latest as RecordOf<'sleep'>).started_at
+      : (latest as RecordOf<'feeding' | 'care' | 'health'>).recorded_at;
+  const parsed = parseISO(iso);
+  if (Number.isNaN(parsed.getTime())) {
+    return { dateStr: dateKey, timeStr: '12:00' };
+  }
+  const parts = splitLocalDateTime(parsed);
+  return { dateStr: parts.date, timeStr: parts.time };
+}
+
 function RecordDayGroup({
   dateKey,
   summary,
+  onQuickCreate,
   children,
 }: {
   readonly dateKey: string;
   readonly summary?: string;
+  readonly onQuickCreate?: () => void;
   readonly children: ReactNode;
 }) {
+  const dayLabel = formatDateGroupLabel(dateKey);
   return (
     <section className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-        <h2 className="text-sm font-semibold text-foreground">{formatDateGroupLabel(dateKey)}</h2>
-        {summary ? <p className="text-xs text-muted-foreground tabular-nums">{summary}</p> : null}
+      <div className="flex items-start justify-between gap-2 px-1 sm:items-center">
+        <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+          <h2 className="text-sm font-semibold text-foreground">{dayLabel}</h2>
+          {summary ? <p className="text-xs text-muted-foreground tabular-nums">{summary}</p> : null}
+        </div>
+        {onQuickCreate ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label={`在${dayLabel}记一笔`}
+            onClick={onQuickCreate}
+            className="-mt-0.5 h-7 shrink-0 gap-1 rounded-full px-2.5 text-xs text-muted-foreground hover:bg-accent/70 hover:text-foreground sm:mt-0"
+          >
+            <PlusIcon className="size-3.5" />
+            <span>记一笔</span>
+          </Button>
+        ) : null}
       </div>
       <div className="relative space-y-2 pl-5 before:pointer-events-none before:absolute before:top-4 before:bottom-4 before:left-[0.4375rem] before:w-px before:bg-border/80">
         {children}
@@ -165,12 +214,15 @@ function RecordDayGroup({
   );
 }
 
-function RecordRowCard({
+function RecordRowCardInner<T>({
+  record,
   timeLabel,
   timeLabelClassName,
   showTimelineDot = true,
+  isMobile,
   dotTone,
-  badge,
+  badgeLabel,
+  badgeVariant,
   title,
   subtitle,
   note,
@@ -179,24 +231,66 @@ function RecordRowCard({
   onDelete,
   readOnly = false,
 }: {
+  readonly record: T;
   readonly timeLabel: string;
   readonly timeLabelClassName?: string;
   readonly showTimelineDot?: boolean;
+  readonly isMobile: boolean;
   readonly dotTone: RecordCategory | 'warning' | 'destructive';
-  readonly badge: ReactNode;
+  readonly badgeLabel: string;
+  readonly badgeVariant: RecordCategory | 'warning' | 'destructive';
   readonly title: string;
   readonly subtitle?: string;
   readonly note?: string;
-  readonly onEdit: () => void;
-  readonly onDuplicate?: () => void;
-  readonly onDelete: () => void;
+  readonly onEdit: (record: T) => void;
+  readonly onDuplicate?: (record: T) => void;
+  readonly onDelete: (record: T) => void;
   readonly readOnly?: boolean;
 }) {
+  const duplicateButton = onDuplicate ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      onClick={() => onDuplicate(record)}
+      className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8"
+    >
+      <CopyPlus className="size-3.5" />
+      再记一笔
+    </Button>
+  ) : null;
+
+  const editButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label="编辑记录"
+      onClick={() => onEdit(record)}
+      className="size-9 text-muted-foreground hover:text-foreground sm:size-8"
+    >
+      <PencilIcon className="size-4" />
+    </Button>
+  );
+
+  const deleteButton = (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-sm"
+      aria-label="删除记录"
+      onClick={() => onDelete(record)}
+      className="ml-2 size-9 text-muted-foreground hover:bg-destructive-soft/70 hover:text-destructive sm:ml-1.5 sm:size-8"
+    >
+      <Trash2Icon className="size-4" />
+    </Button>
+  );
+
   const card = (
     <div className="flex flex-col gap-2.5 rounded-xl border border-border/80 bg-background/60 px-3.5 py-3 transition-colors hover:border-primary/40 sm:flex-row sm:items-center sm:justify-between">
       <button
         type="button"
-        onClick={onEdit}
+        onClick={() => onEdit(record)}
         disabled={readOnly}
         className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -207,7 +301,7 @@ function RecordRowCard({
         </span>
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            {badge}
+            <Badge variant={badgeVariant}>{badgeLabel}</Badge>
             <span className="text-sm font-medium text-foreground tabular-nums">{title}</span>
           </div>
           {subtitle ? <p className="text-xs text-muted-foreground tabular-nums">{subtitle}</p> : null}
@@ -215,61 +309,32 @@ function RecordRowCard({
         </div>
       </button>
 
-      {/* 放大触控面积并在编辑与删除之间拉大安全间距，降低移动端单手误触删除风险 */}
+      {/* 放大触控面积并在编辑与删除之间拉大安全间距；移动端跳过悬浮 Tooltip 减少每行 3 个浮层原语实例 */}
       <div className={cn('flex shrink-0 items-center justify-end gap-2', readOnly && 'hidden')}>
-        {onDuplicate ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={onDuplicate}
-                  className="h-9 px-2.5 text-xs text-muted-foreground hover:text-foreground sm:h-8"
-                />
-              }
-            >
-              <CopyPlus className="size-3.5" />
-              再记一笔
-            </TooltipTrigger>
-            <TooltipContent>以当前时间再记一笔相同内容</TooltipContent>
-          </Tooltip>
-        ) : null}
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="编辑记录"
-                onClick={onEdit}
-                className="size-9 text-muted-foreground hover:text-foreground sm:size-8"
-              />
-            }
-          >
-            <PencilIcon className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent>编辑记录</TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="删除记录"
-                onClick={onDelete}
-                className="ml-2 size-9 text-muted-foreground hover:bg-destructive-soft/70 hover:text-destructive sm:ml-1.5 sm:size-8"
-              />
-            }
-          >
-            <Trash2Icon className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent>删除记录</TooltipContent>
-        </Tooltip>
+        {isMobile ? (
+          <>
+            {duplicateButton}
+            {editButton}
+            {deleteButton}
+          </>
+        ) : (
+          <>
+            {duplicateButton ? (
+              <Tooltip>
+                <TooltipTrigger render={duplicateButton} />
+                <TooltipContent>基于该条时间与内容再记一笔</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <Tooltip>
+              <TooltipTrigger render={editButton} />
+              <TooltipContent>编辑记录</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger render={deleteButton} />
+              <TooltipContent>删除记录</TooltipContent>
+            </Tooltip>
+          </>
+        )}
       </div>
     </div>
   );
@@ -291,6 +356,8 @@ function RecordRowCard({
     </div>
   );
 }
+
+const RecordRowCard = memo(RecordRowCardInner) as typeof RecordRowCardInner;
 
 interface SubtypeTabOption {
   readonly value: string;
@@ -373,6 +440,7 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
   // 仅默认分组列表且走快捷记录抽屉时展示「再记一笔」，避免自定义编辑抽屉（如生长发育）误触发 QuickRecordDrawer。
   const enableDuplicate = !isFlat && !onEdit;
 
+  const isMobile = useIsMobile();
   const [filter, setFilter] = useState('all');
   const [range, setRange] = useState<RecordRange>(defaultRange);
   const [rangeMode, setRangeMode] = useState<'preset' | 'custom'>('preset');
@@ -416,8 +484,12 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
   const deleteMutation = useDeleteRecordMutation();
   const hasActiveSearchOrCustom = Boolean(debouncedQuery) || rangeMode === 'custom' || filter !== 'all';
 
-  const { items, total, dailySummaries } = flattenInfiniteList(listQuery.data);
-  const groups = props.layout === 'flat' ? [] : groupItemsByDateKey(items, props.getDateKey);
+  const getDateKey = props.layout === 'flat' ? undefined : props.getDateKey;
+  const { items, total, dailySummaries } = useMemo(() => flattenInfiniteList(listQuery.data), [listQuery.data]);
+  const groups = useMemo(() => {
+    if (isFlat || !getDateKey) return [];
+    return groupItemsByDateKey(items, getDateKey);
+  }, [isFlat, items, getDateKey]);
 
   function handleOpenCreate() {
     if (onCreate) {
@@ -427,13 +499,27 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
     useOverlayStore.getState().openQuickCreate(category, filter === 'all' ? undefined : filter);
   }
 
-  function handleEdit(rec: RecordOf<C>) {
-    if (onEdit) {
-      onEdit(rec);
-      return;
-    }
-    useOverlayStore.getState().openQuickEdit(toEditableRecord(category, rec));
-  }
+  const handleEdit = useCallback(
+    (rec: RecordOf<C>) => {
+      if (onEdit) {
+        onEdit(rec);
+        return;
+      }
+      useOverlayStore.getState().openQuickEdit(toEditableRecord(category, rec));
+    },
+    [category, onEdit],
+  );
+
+  const handleDuplicate = useCallback(
+    (rec: RecordOf<C>) => {
+      useOverlayStore.getState().openQuickDuplicate(toEditableRecord(category, rec));
+    },
+    [category],
+  );
+
+  const handleRequestDelete = useCallback((rec: RecordOf<C>) => {
+    setDeleting(rec);
+  }, []);
 
   async function handleConfirmDelete() {
     if (!deleting || deleteMutation.isPending) return;
@@ -448,14 +534,18 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
 
   function renderRow(rec: RecordOf<C>) {
     const row = describeRow(rec);
+    const tone = row.badgeVariant ?? category;
     return (
       <RecordRowCard
         key={rec.id}
+        record={rec}
         timeLabel={row.timeLabel}
         timeLabelClassName={isFlat ? 'min-w-16' : undefined}
         showTimelineDot={!isFlat}
-        dotTone={row.badgeVariant ?? category}
-        badge={<Badge variant={row.badgeVariant ?? category}>{row.badge}</Badge>}
+        isMobile={isMobile}
+        dotTone={tone}
+        badgeLabel={row.badge}
+        badgeVariant={tone}
         title={row.title}
         subtitle={[
           row.subtitle,
@@ -466,13 +556,9 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
           .join(' · ')}
         readOnly={readOnly}
         note={rec.note}
-        onEdit={() => handleEdit(rec)}
-        onDuplicate={
-          enableDuplicate
-            ? () => useOverlayStore.getState().openQuickDuplicate(toEditableRecord(category, rec))
-            : undefined
-        }
-        onDelete={() => setDeleting(rec)}
+        onEdit={handleEdit}
+        onDuplicate={enableDuplicate ? handleDuplicate : undefined}
+        onDelete={handleRequestDelete}
       />
     );
   }
@@ -661,6 +747,18 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
                 key={group.dateKey}
                 dateKey={group.dateKey}
                 summary={props.formatDailySummary(dailySummaries[group.dateKey])}
+                onQuickCreate={
+                  !onCreate
+                    ? () =>
+                        useOverlayStore
+                          .getState()
+                          .openQuickCreate(
+                            category,
+                            filter === 'all' ? undefined : filter,
+                            resolveDayGroupAnchor(category, group.dateKey, group.items),
+                          )
+                    : undefined
+                }
               >
                 {group.items.map((rec) => renderRow(rec))}
               </RecordDayGroup>

@@ -4,7 +4,7 @@
 
 Manages breast milk pumping sessions, refrigerated and freezer stash bags, expiry alerts, FIFO inventory ordering, and atomic conversion into bottle breast milk feeding records per Baby Profile.
 
-## Requirements
+## ADDED Requirements
 
 ### Requirement: Pumping bag CRUD, validation, and FIFO inventory overview
 The system SHALL provide `GET`, `POST`, `PUT /:id`, and `DELETE /:id` under `/api/babies/:babyId/milk-stash` validating `left_ml`/`right_ml` (`0..500`), total `amount_ml` (`1..1000`, auto-summed when omitted or checked equal to `left_ml + right_ml`), `storage` (`fridge | freezer`), non-future `pumped_at`, optional `expires_at` (defaulting to `+96h` fridge or `+180d` freezer), sorting active bags FIFO (`pumped_at ASC`) with `expiring_soon`/`expired` flags and totals.

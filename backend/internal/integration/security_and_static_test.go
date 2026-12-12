@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -180,18 +181,19 @@ func TestAPISecurityGuards(t *testing.T) {
 
 /*
  * 范围：基础设施（无对应 OpenSpec 规格）
- * 测试场景：验证静态资源托管、SPA 路由回退、PWA 缓存策略及路径穿越/符号链接逃逸防护。
- * 业务背景：单二进制发布态由后端直接托管前端构建产物，既要确保刷新子路由能回退 index.html 并遵循 PWA 缓存头，也要防路径穿越读取宿主机敏感文件。
+ * 测试场景：验证静态资源托管、SPA 路由回退、PWA 缓存策略、ETag/gzip 协商及路径穿越/符号链接逃逸防护。
+ * 业务背景：单二进制发布态由后端直接托管前端构建产物，既要确保刷新子路由能回退 index.html 并遵循 PWA 缓存与 gzip/304 协商，也要防路径穿越读取宿主机敏感文件。
  * 前置数据：
  * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
  * - 管理员与会话：未登录匿名客户端
  * - 宝宝档案：无
- * - 前置业务记录：启用 WithDistFixtures() 在临时目录构造 index.html、manifest.webmanifest、sw.js、带哈希 JS 与指向外部 secret.txt 的符号链接
+ * - 前置业务记录：启用 WithDistFixtures() 在临时目录构造 index.html、manifest.webmanifest、sw.js、favicon.svg、可压缩带哈希 JS 与指向外部 secret.txt 的符号链接
  * 测试目标：
  * 1. 验证无扩展名 SPA 路由（GET/HEAD /dashboard）回退 index.html，返回 text/html 与 Cache-Control: no-cache。
- * 2. 验证 manifest.webmanifest、sw.js 与带哈希静态资源的 MIME 类型和缓存头策略（no-cache vs immutable）。
- * 3. 验证缺失资源、编码路径穿越、反斜杠路径与符号链接逃逸全部返回 404。
- * 4. 验证静态路径非 GET/HEAD 返回 405、含空字节路径返回 400、以及未构建前端 dist 目录时返回中文构建指引。
+ * 2. 验证 manifest.webmanifest、sw.js、带哈希静态资源与根目录图标的 MIME 类型和缓存头策略（no-cache / immutable / max-age=86400）。
+ * 3. 验证可压缩静态文本资源支持 Accept-Encoding: gzip 无损压缩、Vary: Accept-Encoding 及基于强 ETag 的 304 Not Modified 协商。
+ * 4. 验证缺失资源、编码路径穿越、反斜杠路径与符号链接逃逸全部返回 404。
+ * 5. 验证静态路径非 GET/HEAD 返回 405、含空字节路径返回 400、以及未构建前端 dist 目录时返回中文构建指引。
  */
 func TestStaticAssetsAndSPAFallback(t *testing.T) {
 	t.Parallel()
@@ -213,7 +215,7 @@ func TestStaticAssetsAndSPAFallback(t *testing.T) {
 	}
 	anon.DoRaw(t, http.MethodHead, "/dashboard", "", nil).RequireStatus(t, http.StatusOK)
 
-	// 2. 核对 PWA 清单、Service Worker 与内容哈希资源的 MIME 及缓存策略，避免 SW 缓存卡死更新。
+	// 2. 核对 PWA 清单、Service Worker、内容哈希资源与根目录图标的 MIME 及缓存策略，避免 SW 缓存卡死更新或图标重复拉取。
 	manifestResp := anon.Get(t, "/manifest.webmanifest")
 	manifestResp.RequireStatus(t, http.StatusOK)
 	if ct := manifestResp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/manifest+json") {
@@ -235,12 +237,75 @@ func TestStaticAssetsAndSPAFallback(t *testing.T) {
 		t.Errorf("带哈希静态资源预期 immutable 缓存头，实际 %q", cc)
 	}
 
-	// 3. 缺失静态资源、编码路径穿越、反斜杠路径与指向目录外敏感文件的符号链接均须返回 404，杜绝越界读文件。
+	iconResp := anon.Get(t, "/favicon.svg")
+	iconResp.RequireStatus(t, http.StatusOK)
+	if cc := iconResp.Header.Get("Cache-Control"); cc != "public, max-age=86400" {
+		t.Errorf("根目录静态图标预期 Cache-Control=public, max-age=86400，实际 %q", cc)
+	}
+
+	// 3. 显式携带 Accept-Encoding: gzip 访问带哈希 JS，验证压缩响应头、无损解压正文以及强 ETag 命中 304 Not Modified。
+	gzReq, err := http.NewRequest(http.MethodGet, app.Server.URL+"/assets/app-hash123.js", nil)
+	if err != nil {
+		t.Fatalf("构造 gzip 静态资源请求失败：%v", err)
+	}
+	gzReq.Header.Set("Accept-Encoding", "gzip")
+	gzResp, err := app.Server.Client().Do(gzReq)
+	if err != nil {
+		t.Fatalf("请求 gzip 静态资源失败：%v", err)
+	}
+	gzBody, readErr := io.ReadAll(gzResp.Body)
+	_ = gzResp.Body.Close()
+	if readErr != nil {
+		t.Fatalf("读取 gzip 静态资源响应体失败：%v", readErr)
+	}
+	if gzResp.StatusCode != http.StatusOK {
+		t.Fatalf("gzip 静态资源预期 200，实际 %d", gzResp.StatusCode)
+	}
+	if enc := gzResp.Header.Get("Content-Encoding"); enc != "gzip" {
+		t.Fatalf("带哈希 JS 预期返回 Content-Encoding=gzip，实际 %q", enc)
+	}
+	if vary := gzResp.Header.Get("Vary"); !strings.Contains(vary, "Accept-Encoding") {
+		t.Fatalf("gzip 静态资源预期包含 Vary: Accept-Encoding，实际 %q", vary)
+	}
+	etag := gzResp.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("静态资源预期返回非空 ETag")
+	}
+	zr, zrErr := gzip.NewReader(bytes.NewReader(gzBody))
+	if zrErr != nil {
+		t.Fatalf("解压静态资源 gzip 失败：%v", zrErr)
+	}
+	plainJS, plainErr := io.ReadAll(zr)
+	_ = zr.Close()
+	if plainErr != nil {
+		t.Fatalf("读取解压后的 JS 失败：%v", plainErr)
+	}
+	if !strings.Contains(string(plainJS), "console.log('ok');") {
+		t.Fatalf("解压后的 JS 内容与夹具不符：%q", string(plainJS))
+	}
+
+	condReq, err := http.NewRequest(http.MethodGet, app.Server.URL+"/assets/app-hash123.js", nil)
+	if err != nil {
+		t.Fatalf("构造 304 条件请求失败：%v", err)
+	}
+	condReq.Header.Set("Accept-Encoding", "gzip")
+	condReq.Header.Set("If-None-Match", etag)
+	condResp, err := app.Server.Client().Do(condReq)
+	if err != nil {
+		t.Fatalf("发起 304 条件请求失败：%v", err)
+	}
+	_, _ = io.Copy(io.Discard, condResp.Body)
+	_ = condResp.Body.Close()
+	if condResp.StatusCode != http.StatusNotModified {
+		t.Fatalf("携带匹配 ETag 预期返回 304 Not Modified，实际 %d", condResp.StatusCode)
+	}
+
+	// 4. 缺失静态资源、编码路径穿越、反斜杠路径与指向目录外敏感文件的符号链接均须返回 404，杜绝越界读文件。
 	for _, targetPath := range []string{"/assets/missing.js", "/%2e%2e/secret.txt", "/%5csecret.txt", "/escape.txt"} {
 		anon.Get(t, targetPath).RequireStatus(t, http.StatusNotFound)
 	}
 
-	// 4. 非 GET/HEAD 访问静态路径返回 405，含空字节返回 400，未构建 dist 目录时返回中文构建提示。
+	// 5. 非 GET/HEAD 访问静态路径返回 405，含空字节返回 400，未构建 dist 目录时返回中文构建提示。
 	anon.Post(t, "/dashboard", nil).RequireError(t, http.StatusMethodNotAllowed, "不支持此请求方法")
 	anon.Get(t, "/index%00.html").RequireError(t, http.StatusBadRequest, "路径无效")
 

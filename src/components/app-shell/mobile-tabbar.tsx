@@ -17,7 +17,7 @@ export function MobileTabBar() {
   return (
     <nav
       aria-label="移动端底部导航"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-background/95 px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)] backdrop-blur-md md:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-background/95 px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)] md:hidden"
     >
       <div className="mx-auto grid max-w-md grid-cols-5 items-center">
         {leftItems.map((item) => {

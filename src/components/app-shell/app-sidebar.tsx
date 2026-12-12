@@ -12,6 +12,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
+  useSidebarMobileOpen,
 } from '@/components/ui/sidebar';
 import { useActiveBabyId } from '@/lib/baby';
 import { cn } from '@/lib/utils';
@@ -24,7 +25,12 @@ export function AppSidebar() {
   const user = useAuthStore((state) => state.user);
   const activeBabyId = useActiveBabyId();
   const { isMobile, setOpenMobile, state } = useSidebar();
-  const vaccinesQuery = useVaccinesOverviewQuery(activeBabyId !== null, VACCINE_OVERVIEW_STALE_MS);
+  const openMobile = useSidebarMobileOpen();
+  // 移动端侧边栏未展开时无需后台拉取全量疫苗列表，待展开抽屉或进入看板/疫苗页时再读取。
+  const vaccinesQuery = useVaccinesOverviewQuery(
+    activeBabyId !== null && (!isMobile || openMobile),
+    VACCINE_OVERVIEW_STALE_MS,
+  );
 
   const visibleNavGroups = getVisibleNavGroups(user?.role);
   const { count: vaccineAttentionCount, urgent: vaccineBadgeUrgent } = computeVaccineAttentionBadge(

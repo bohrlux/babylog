@@ -19,13 +19,13 @@ interface SidebarContextProps {
   state: 'expanded' | 'collapsed';
   open: boolean;
   setOpen: (open: boolean | ((value: boolean) => boolean)) => void;
-  openMobile: boolean;
   setOpenMobile: React.Dispatch<React.SetStateAction<boolean>>;
   isMobile: boolean;
   toggleSidebar: () => void;
 }
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
+const SidebarMobileOpenContext = React.createContext(false);
 
 function useSidebar() {
   const context = React.useContext(SidebarContext);
@@ -33,6 +33,10 @@ function useSidebar() {
     throw new Error('useSidebar must be used within a SidebarProvider.');
   }
   return context;
+}
+
+function useSidebarMobileOpen() {
+  return React.useContext(SidebarMobileOpenContext);
 }
 
 function readInitialSidebarOpen(defaultOpen: boolean): boolean {
@@ -94,32 +98,35 @@ function SidebarProvider({
   const state = open ? 'expanded' : 'collapsed';
 
   const contextValue = React.useMemo<SidebarContextProps>(
-    () => ({ state, open, setOpen, isMobile, openMobile, setOpenMobile, toggleSidebar }),
-    [state, open, setOpen, isMobile, openMobile, toggleSidebar],
+    () => ({ state, open, setOpen, isMobile, setOpenMobile, toggleSidebar }),
+    [state, open, setOpen, isMobile, toggleSidebar],
   );
 
   return (
     <SidebarContext.Provider value={contextValue}>
-      <div
-        data-slot="sidebar-wrapper"
-        style={
-          {
-            '--sidebar-width': SIDEBAR_WIDTH,
-            '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
-            ...style,
-          } as React.CSSProperties
-        }
-        className={cn('group/sidebar-wrapper flex min-h-svh w-full bg-sidebar', className)}
-        {...props}
-      >
-        {children}
-      </div>
+      <SidebarMobileOpenContext.Provider value={openMobile}>
+        <div
+          data-slot="sidebar-wrapper"
+          style={
+            {
+              '--sidebar-width': SIDEBAR_WIDTH,
+              '--sidebar-width-icon': SIDEBAR_WIDTH_ICON,
+              ...style,
+            } as React.CSSProperties
+          }
+          className={cn('group/sidebar-wrapper flex min-h-svh w-full bg-sidebar', className)}
+          {...props}
+        >
+          {children}
+        </div>
+      </SidebarMobileOpenContext.Provider>
     </SidebarContext.Provider>
   );
 }
 
 function Sidebar({ className, children, ...props }: React.ComponentProps<'aside'>) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, setOpenMobile } = useSidebar();
+  const openMobile = useSidebarMobileOpen();
 
   if (isMobile) {
     return (
@@ -334,4 +341,5 @@ export {
   SidebarSeparator,
   SidebarTrigger,
   useSidebar,
+  useSidebarMobileOpen,
 };

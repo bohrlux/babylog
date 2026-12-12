@@ -32,12 +32,16 @@ const PRESET_OPTIONS: ReadonlyArray<{ readonly value: ExportRangePreset; readonl
   { value: 'custom', label: '自定义日期' },
 ];
 
+interface ExportExcelDrawerProps {
+  readonly open: boolean;
+  readonly onOpenChangeComplete?: (open: boolean) => void;
+}
+
 /**
  * 数据导出抽屉：支持预设时间范围与自定义起止日期（最长 366 天）及多分类筛选，
  * 导出包含「按日汇总」与各分类明细的多表 Excel 表格。
  */
-export function ExportExcelDrawer() {
-  const open = useOverlayStore((s) => s.active === 'export');
+export function ExportExcelDrawer({ open, onOpenChangeComplete }: ExportExcelDrawerProps) {
   const initialPreset = useOverlayStore((s) => s.exportPreset);
   const closeOverlay = useOverlayStore((s) => s.close);
   const setLocked = useOverlayStore((s) => s.setLocked);
@@ -147,6 +151,7 @@ export function ExportExcelDrawer() {
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !pending) closeOverlay('export');
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
       pending={pending}
       title="导出照护数据表格"
       description={

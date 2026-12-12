@@ -29,6 +29,8 @@ export interface FeedingFormState {
   acceptance: SolidAcceptance | '';
   firstTry: boolean;
   reaction: SolidReaction | '';
+  milkHint?: string;
+  solidAutoFillReason?: string;
 }
 
 interface FeedingBuildContext {
@@ -39,24 +41,49 @@ interface FeedingBuildContext {
   readonly now?: Date;
 }
 
-/** 基于初始子类型与智能默认值构建新建态喂养表单状态。 */
-export function createDefaultFeedingForm(initialSubtype?: string, defaults?: SmartDefaults): FeedingFormState {
-  const subtype: FeedingSubtype =
+/** 基于初始子类型与智能默认值构建新建态喂养表单状态（实时新建启用时段奶量、默认子类型与高置信辅食预填）。 */
+export function createDefaultFeedingForm(
+  initialSubtype?: string,
+  defaults?: SmartDefaults,
+  allowLivePredictions = true,
+): FeedingFormState {
+  const explicitSubtype: FeedingSubtype | undefined =
     initialSubtype === 'breast' || initialSubtype === 'formula' || initialSubtype === 'solid'
       ? initialSubtype
-      : (defaults?.feeding.last_feeding_subtype ?? 'formula');
+      : undefined;
+  const subtype: FeedingSubtype =
+    explicitSubtype ??
+    (allowLivePredictions ? defaults?.feeding.suggested_subtype : undefined) ??
+    defaults?.feeding.last_feeding_subtype ??
+    'formula';
+
+  const milkML = allowLivePredictions
+    ? (defaults?.feeding.suggested_milk_ml ?? defaults?.feeding.last_milk_ml ?? FEEDING_BOUNDS.milkDefault)
+    : (defaults?.feeding.last_milk_ml ?? FEEDING_BOUNDS.milkDefault);
+
+  const breastDurationMin =
+    defaults?.feeding.suggested_breast_duration_min ||
+    defaults?.feeding.last_breast_duration_min ||
+    FEEDING_BOUNDS.breastDefault;
+
+  const solidPred = allowLivePredictions ? defaults?.feeding.predicted_solid : undefined;
+  const autoFillSolid = solidPred?.confidence === 'high' ? solidPred : undefined;
 
   return {
     subtype,
     feedingMode: defaults?.feeding.last_breast_mode ?? 'direct',
     breastSide: defaults?.feeding.suggested_breast_side ?? 'left',
-    amountMLText: String(defaults?.feeding.last_milk_ml ?? FEEDING_BOUNDS.milkDefault),
-    breastMinText: String(defaults?.feeding.last_breast_duration_min ?? FEEDING_BOUNDS.breastDefault),
-    solidFood: '',
-    solidAmount: '',
+    amountMLText: String(milkML),
+    breastMinText: String(breastDurationMin),
+    solidFood: autoFillSolid?.food ?? '',
+    solidAmount: autoFillSolid?.amount ?? '',
     acceptance: '',
     firstTry: false,
     reaction: '',
+    ...(allowLivePredictions && defaults?.feeding.suggested_milk_reason
+      ? { milkHint: defaults.feeding.suggested_milk_reason }
+      : {}),
+    ...(autoFillSolid?.reason ? { solidAutoFillReason: autoFillSolid.reason } : {}),
   };
 }
 

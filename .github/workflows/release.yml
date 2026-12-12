@@ -19,6 +19,7 @@ jobs:
   validate-release:
     name: Validate Tag & Changelog
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -28,12 +29,12 @@ jobs:
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     steps:
       - name: Checkout full history
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".node-version"
 
@@ -48,7 +49,7 @@ jobs:
             --github-output "${GITHUB_OUTPUT}"
 
       - name: Upload extracted release notes
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-notes
           path: release-notes.md
@@ -58,9 +59,10 @@ jobs:
     name: Verify Web, Guardrails & Build Assets
     needs: validate-release
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Web toolchain & OpenSpec CLI
         uses: ./.github/actions/setup-web-cached
@@ -76,11 +78,14 @@ jobs:
       - name: Typecheck
         run: pnpm check
 
+      - name: Unit tests & guard (Vitest)
+        run: pnpm test:web:guard
+
       - name: Build frontend static assets
         run: pnpm build:web
 
       - name: Upload frontend static assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
           path: dist/
@@ -90,9 +95,10 @@ jobs:
     name: Verify Go Lint & Tests
     needs: validate-release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go & staticcheck with layered cache
         uses: ./.github/actions/setup-go-cached
@@ -100,21 +106,30 @@ jobs:
           cache-scope: backend
           install-staticcheck: "true"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
       - name: Go lint & staticcheck
         env:
           BABYLOG_REQUIRE_CACHED_STATICCHECK: "true"
         run: ./scripts/lint-go.sh
 
-      - name: Backend tests
-        run: ./scripts/test-go.sh
+      - name: Backend tests & anti-skip guard
+        run: node scripts/check-go-test-guard.mjs
+
+      - name: Go coverage ratchet
+        run: node scripts/check-go-coverage.mjs
 
   verify-backend-race:
     name: Verify Go Race Tests
     needs: validate-release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go with race build cache
         uses: ./.github/actions/setup-go-cached
@@ -128,6 +143,7 @@ jobs:
     name: Build Binary (${{ matrix.goos }}/${{ matrix.goarch }})
     needs: [validate-release, verify-web, verify-backend, verify-backend-race]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: true
       matrix:
@@ -142,13 +158,13 @@ jobs:
             goarch: arm64
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Prepare clean embedded webui directory
         run: rm -rf backend/internal/webui/dist && mkdir -p backend/internal/webui/dist
 
       - name: Download frontend static assets
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: backend/internal/webui/dist
@@ -186,8 +202,12 @@ jobs:
           cp LICENSE README.md "$STAGE_DIR/"
           tar -czf "${OUT_DIR}/babylog_${TAG}_${GOOS}_${GOARCH}.tar.gz" -C "$STAGE_DIR" babylog LICENSE README.md
 
+      - name: Smoke test linux/amd64 release binary
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: ./scripts/smoke-binary.sh "${RUNNER_TEMP}/pkg-linux-amd64/babylog"
+
       - name: Upload target archive
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-binary-${{ matrix.goos }}-${{ matrix.goarch }}
           path: ${{ runner.temp }}/release-assets/
@@ -197,21 +217,22 @@ jobs:
     name: Build & Push Multi-Arch GHCR Image
     needs: [validate-release, verify-web, verify-backend, verify-backend-race]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -236,7 +257,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Build linux/amd64 image for smoke test
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
@@ -313,7 +334,7 @@ jobs:
           fi
 
       - name: Build and push multi-arch Docker image
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
@@ -331,20 +352,21 @@ jobs:
     name: Publish GitHub Release
     needs: [validate-release, build-binaries, publish-docker]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     steps:
       - name: Checkout installer script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download release notes
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-notes
           path: ./notes
 
       - name: Download binary archives
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-binary-*
           merge-multiple: true

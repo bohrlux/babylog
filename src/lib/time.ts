@@ -1,4 +1,12 @@
-import { differenceInCalendarDays, differenceInMonths, format, isToday, isYesterday, parseISO } from 'date-fns';
+import {
+  addMinutes,
+  differenceInCalendarDays,
+  differenceInMonths,
+  format,
+  isToday,
+  isYesterday,
+  parseISO,
+} from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 
 /** 获取浏览器当前 IANA 时区，兜底 Asia/Shanghai。 */
@@ -51,26 +59,65 @@ export function isDateKeyWithinBounds(dateKey: string, min?: string, max?: strin
   return true;
 }
 
-/** 计算日历弹层的默认定位月份：优先选中日，否则按 [min, max] 收敛今日日期，避免翻到不可选月份。 */
+/** 按自然月偏移 YYYY-MM-DD 并执行月末钳位（如 2026-01-31 + 1 月 = 2026-02-28），与后端疫苗排期口径一致。 */
+export function addCalendarMonthsClamped(dateKey: string, months: number): string | undefined {
+  const base = parseLocalDateKey(dateKey);
+  if (!base || !Number.isInteger(months)) return undefined;
+  const totalMonths = base.getFullYear() * 12 + base.getMonth() + months;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const maxDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const clampedDay = Math.min(base.getDate(), maxDay);
+  return formatLocalDateKey(new Date(targetYear, targetMonth, clampedDay));
+}
+
+/** 计算日历弹层的默认定位月份：优先选中日，其次上下文回退日，再按 [min, max] 收敛避免翻到不可选月份。 */
 export function resolveInitialCalendarMonth(
   selectedDate: Date | undefined,
   min?: string,
   max?: string,
   now: Date = new Date(),
+  fallbackDate?: Date,
 ): Date {
   if (selectedDate) {
     return new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
   }
-  const todayKey = formatLocalDateKey(now);
-  if (min && todayKey < min) {
+  const anchor = fallbackDate ?? now;
+  const anchorKey = formatLocalDateKey(anchor);
+  if (min && anchorKey < min) {
     const minDate = parseLocalDateKey(min);
     if (minDate) return new Date(minDate.getFullYear(), minDate.getMonth(), 1);
   }
-  if (max && todayKey > max) {
+  if (max && anchorKey > max) {
     const maxDate = parseLocalDateKey(max);
     if (maxDate) return new Date(maxDate.getFullYear(), maxDate.getMonth(), 1);
   }
-  return new Date(now.getFullYear(), now.getMonth(), 1);
+  return new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+}
+
+/** 对本地日期时间键按分钟偏移（自动处理跨午夜/跨月/跨年），输入非法时返回 null。 */
+export function shiftLocalDateTimeByMinutes(
+  dateStr: string,
+  timeStr: string,
+  deltaMinutes: number,
+): { readonly date: string; readonly time: string; readonly timestampMs: number } | null {
+  const parsedDate = parseLocalDateKey(dateStr);
+  const parsedTime = parseLocalTimeKey(timeStr);
+  if (!parsedDate || !parsedTime || !Number.isFinite(deltaMinutes)) return null;
+  const base = new Date(
+    parsedDate.getFullYear(),
+    parsedDate.getMonth(),
+    parsedDate.getDate(),
+    parsedTime.hour,
+    parsedTime.minute,
+    0,
+    0,
+  );
+  const shifted = addMinutes(base, deltaMinutes);
+  return {
+    ...splitLocalDateTime(shifted),
+    timestampMs: shifted.getTime(),
+  };
 }
 
 /** 拆解 Date 为日期与时间选择器所需的 YYYY-MM-DD 与 HH:mm。 */

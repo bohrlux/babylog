@@ -24,9 +24,13 @@ import { useSaveRecordMutation } from '@/lib/records';
 import { formatLocalDateKey } from '@/lib/time';
 import { useOverlayStore } from '@/stores/overlays';
 
+interface GrowthRecordDrawerProps {
+  readonly open: boolean;
+  readonly onOpenChangeComplete?: (open: boolean) => void;
+}
+
 /** 生长发育专属录入抽屉（体格测量 / 长牙），日期精度简化为按日选择。 */
-export function GrowthRecordDrawer() {
-  const open = useOverlayStore((state) => state.active === 'growth-record');
+export function GrowthRecordDrawer({ open, onOpenChangeComplete }: GrowthRecordDrawerProps) {
   useDraftUnloadGuard(open);
   const submitLock = useRef(false);
   const intent = useOverlayStore((state) => state.growthRecordIntent);
@@ -99,6 +103,7 @@ export function GrowthRecordDrawer() {
       onOpenChange={(next) => {
         if (!next && !saveMutation.isPending) closeOverlay('growth-record');
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
       title={drawerTitle}
       icon={<Ruler className="size-4.5" />}
       badge={

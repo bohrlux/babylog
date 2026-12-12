@@ -20,6 +20,10 @@ export const Route = createFileRoute('/_app/care')({
 const META = RECORD_CATEGORY_META.care;
 const SUBTYPE_TABS = [{ value: 'all', label: '全部' }, ...CARE_SUBTYPE_OPTIONS] as const;
 
+function getCareDateKey(rec: CareRecord): string {
+  return getLocalDateKeyFromISO(rec.recorded_at);
+}
+
 function formatCareSummary(sum?: CareDailySummary): string {
   if (!sum) return '';
   const parts: string[] = [];
@@ -71,7 +75,7 @@ function CarePage() {
       emptyDescription="随手记下换尿布、便便性状和洗澡时间，照护细节随时可查。"
       deleteDialogTitle="确认删除这条护理记录？"
       deleteSuccessToast="护理记录已删除"
-      getDateKey={(rec) => getLocalDateKeyFromISO(rec.recorded_at)}
+      getDateKey={getCareDateKey}
       formatDailySummary={formatCareSummary}
       describeRow={describeCare}
       formatDeleteDescription={(rec) => {

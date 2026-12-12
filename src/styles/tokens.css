@@ -67,10 +67,11 @@
     --sidebar-border: oklch(0.895 0.014 155);
     --sidebar-ring: var(--ring);
 
-    /* 悬浮主卡片阴影 */
+    /* 悬浮主卡片阴影与模态遮罩 */
     --card-shadow:
       0 16px 56px -20px color-mix(in oklch, var(--foreground) 10%, transparent),
       0 2px 8px -4px color-mix(in oklch, var(--foreground) 6%, transparent);
+    --overlay-scrim: oklch(0.29 0.029 166 / 28%);
 
     /* 育儿业务分类色（喂养 92° 暖蜜黄 / 睡眠 208° 静谧青蓝 / 健康 45° 暖蜜桃橘 / 护理 295° 柔薰衣草紫） */
     --feeding: oklch(0.66 0.135 92);
@@ -169,8 +170,9 @@
     --sidebar-border: oklch(0.3 0.016 168);
     --sidebar-ring: var(--ring);
 
-    /* 悬浮主卡片阴影 */
+    /* 悬浮主卡片阴影与模态遮罩 */
     --card-shadow: 0 20px 56px -20px oklch(0.08 0.01 168 / 65%), 0 2px 10px -4px oklch(0.08 0.01 168 / 45%);
+    --overlay-scrim: oklch(0 0 0 / 55%);
 
     /* 暗色育儿业务分类色（喂养 92° / 睡眠 208° / 健康 45° / 护理 295°） */
     --feeding: oklch(0.79 0.13 92);

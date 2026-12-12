@@ -1,0 +1,26 @@
+# Tasks
+
+## 1. Backend Daily Log & Calendar Marker APIs
+
+- [x] 1.1 Add lightweight read-only store primitives: `records.Store.ReadActivityTimestamps` in `backend/internal/records/store.go` (returning projected timestamps and sleep intervals within `[Start, End)`) and `vaccines.Store.ListCompletedAndScheduledInRange` in `backend/internal/vaccines/store.go` (querying only `completed` and `scheduled` doses with derived `AlertState` without triggering NIP seeding), verified via `cd backend && CGO_ENABLED=0 go test ./internal/records/... ./internal/vaccines/...`
+- [x] 1.2 Create `backend/internal/dailylog/` (`model.go`, `service.go`, `service_test.go`) implementing `GetDailyLog` and `GetCalendarMarkers` (90-day range validation, cross-midnight sleep dual-day projection with exact-midnight boundary handling, all-day vs. timed vaccine/growth bucketing, deterministic timeline sorting, active-day range summary averages matching `/insights`), alongside all Go unit tests in `test-plan.md` (`TestResolveDateRange`, `TestBuildDailyLogAndCrossMidnight`, `TestBuildCalendarMarkers`), verified via `cd backend && CGO_ENABLED=0 go test -v ./internal/dailylog/...`
+- [x] 1.3 Wire `GET /api/babies/:babyId/daily-log` and `GET /api/babies/:babyId/daily-log/calendar` in `backend/internal/httpapi/daily_log_handler.go`, `router.go`, and `json_helpers.go` (`*dailylog.ValidationError` → HTTP 400), register `'dailylog'` in `scripts/audit-api-contract.mjs` and `"internal/dailylog"` in `scripts/go-coverage-baseline.json`, implement all API integration tests in `test-plan.md` (`backend/internal/integration/daily_log_test.go`), and update the integration test index in `docs/testing-guide.md`, verified via `cd backend && CGO_ENABLED=0 go test -v -run TestDailyLog ./internal/integration/... && pnpm test:go && pnpm test:go:coverage`
+
+## 2. Frontend Daily Log Data Layer, Pure Logic & Navigation
+
+- [x] 2.1 Add `babyDailyLogQueryKey` helpers in `src/lib/query-client.ts`, wire `daily-log` invalidation across `'records'`, `'vaccines'`, `'vaccines-catalog'`, `'vaccines-clinic'`, and `'baby-profile'` in `src/lib/baby-api.ts`, and implement `src/lib/daily-log.ts` (API DTO types & `useDailyLogQuery` / `useDailyLogCalendarQuery` hooks, URL search state parsing/clamping, newborn-safe range presets, week-strip & month-grid boundary builders, 6-category multi-select filtering, chronological/reverse sorting, multi-day auto-expand thresholds, and cross-midnight sleep display helpers), alongside all frontend L1 Vitest tests in `test-plan.md` (`tests/lib/daily-log.test.ts`), verified via `CI=true pnpm test:web && pnpm check`
+- [x] 2.2 Update `src/navigation/menu.ts` to add `/daily` (`每日日志`, mobile short label `日志`) under `成长概览` and update `MOBILE_NAV_IDS` to `['dashboard', 'daily', 'feeding', 'sleep']` (keeping `/care` in drawer and dashboard), and update `src/routes/_app/dashboard.tsx` (`DashboardKpiSection` header) with a `查看今日日志` shortcut link to `/daily`, verified via `pnpm check`
+
+## 3. Read-Only `/daily` Workspace UI & Mobile Experience
+
+- [x] 3.1 Build modular read-only components under `src/components/daily-log/` (`daily-date-controls.tsx`, `daily-filter-bar.tsx`, `daily-summary-cards.tsx`, `daily-event-timeline.tsx`, `daily-range-day-card.tsx`) strictly adhering to `docs/design-system.md` (no `backdrop-blur` on sticky bar/overlays, semantic category & vaccine tokens, `tabular-nums`, `min-h-11` mobile touch targets, 7-day week strip + mobile bottom drawer / desktop popover month calendar with record & scheduled-vaccine dots, read-only rows with in-place long-note expand/collapse, collapsible multi-day summary cards with one-tap jump to single-day view), verified via `pnpm check`
+- [x] 3.2 Create `src/routes/_app/daily.tsx` wiring URL search state (`validateSearch`), dual-mode switching (`按日查看` / `时间段查询`), baby-switch date clamping, loading skeletons, error retry states, and calm read-only empty states; regenerate `src/routeTree.gen.ts` via `pnpm build:web`, and update `GLOSSARY.md` (`Daily Log`) plus bilingual `README.md` / `README.en.md` feature overview, verified via `pnpm build:web && pnpm check`
+
+## 4. Full Verification & Visual Review
+
+- [x] 4.1 Run formatting, API contract audit (`node scripts/audit-api-contract.mjs --strict`), full verification with active change spec checks (`pnpm format && CHECK_SPEC_REFS_INCLUDE_CHANGES=1 CI=true pnpm verify`), anti-skip/race/coverage guards (`pnpm test:web:guard && pnpm test:go:guard && pnpm test:go:coverage && pnpm test:race`), and out-of-repo headless UI verification (`pnpm verify:ui`, 390px mobile + desktop, light & dark modes) inspecting `/daily` single-day (week strip + calendar dots + all-day strip + cross-midnight sleep + empty day), `/daily` date-range (period summary + collapsed/expanded day cards + multi-select filters), updated mobile bottom bar, and `/dashboard` `查看今日日志` link
+
+## Workflow follow-up
+
+- Archive the `daily-log-view` change via `openspec archive` to sync `openspec/specs/` after review and implementation are complete.
+- Re-run final `CI=true pnpm verify` (without `CHECK_SPEC_REFS_INCLUDE_CHANGES=1`) to confirm synced `openspec/specs/`, `check-spec-refs`, and `openspec validate --all --strict` all pass cleanly.

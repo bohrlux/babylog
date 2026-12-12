@@ -1,5 +1,7 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { FileHeart, Pill, Zap } from 'lucide-react';
+import { FileHeart, Pill, Sparkles, Zap } from 'lucide-react';
+import { EntryGuardDialog } from '@/components/entry-guard/entry-guard-dialog';
+import { buildHealthOneTapMedicines } from '@/components/quick-record/codecs/health';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -14,6 +16,7 @@ import {
   useSmartDefaultsQuery,
 } from '@/lib/records';
 import { formatLocalDateTimeShort, formatLocalTimeFromISO, getLocalDateKeyFromISO } from '@/lib/time';
+import { cn } from '@/lib/utils';
 
 export const Route = createFileRoute('/_app/health')({
   component: HealthPage,
@@ -21,6 +24,10 @@ export const Route = createFileRoute('/_app/health')({
 
 const META = RECORD_CATEGORY_META.health;
 const SUBTYPE_TABS = [{ value: 'all', label: '全部' }, ...CLINICAL_HEALTH_SUBTYPE_OPTIONS] as const;
+
+function getHealthDateKey(rec: HealthRecord): string {
+  return getLocalDateKeyFromISO(rec.recorded_at);
+}
 
 function formatHealthSummary(sum?: HealthDailySummary): string {
   if (!sum) return '';
@@ -72,23 +79,31 @@ function buildMedicineOneTapAction(med: MedicinePreset): OneTapRecordAction<stri
 
 function HealthPage() {
   const defaultsQuery = useSmartDefaultsQuery();
-  const { busyKey: busyMedName, trigger: triggerOneTap } = useOneTapRecord();
+  const { busyKey: busyMedName, trigger: triggerOneTap, guardDialogProps } = useOneTapRecord();
 
-  const quickMedicines = (defaultsQuery.data?.health.recent_medicines ?? []).slice(0, 3);
+  const oneTapSection = buildHealthOneTapMedicines(defaultsQuery.data);
 
   return (
     <div className="flex flex-col gap-4">
-      {quickMedicines.length > 0 ? (
+      {oneTapSection.items.length > 0 ? (
         <section
           aria-label="常用补剂与用药一键直记"
           className="flex flex-col gap-2.5 rounded-2xl border border-health/30 bg-card px-4 py-3 shadow-2xs sm:flex-row sm:items-center sm:justify-between"
         >
-          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
-            <Zap className="size-3.5 shrink-0 text-health" />
-            <span>常用用药 / 补剂一键直记</span>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-medium text-muted-foreground">
+              <Zap className="size-3.5 shrink-0 text-health" aria-hidden="true" />
+              <span>常用用药 / 补剂一键直记</span>
+            </span>
+            {oneTapSection.suggestionReason ? (
+              <span className="inline-flex items-center gap-1 font-medium text-health-soft-foreground">
+                <Sparkles className="size-3 shrink-0 text-health" aria-hidden="true" />
+                <span>{oneTapSection.suggestionReason}</span>
+              </span>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {quickMedicines.map((med) => {
+            {oneTapSection.items.map(({ preset: med, isSuggested, badgeLabel, isDoneToday }) => {
               const busy = busyMedName === med.name;
               return (
                 <button
@@ -96,17 +111,38 @@ function HealthPage() {
                   type="button"
                   disabled={busyMedName !== null}
                   onClick={() => void triggerOneTap(buildMedicineOneTapAction(med))}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-health/40 bg-health-soft/55 px-3 text-xs font-medium text-health-soft-foreground transition-colors outline-none hover:border-health/75 hover:bg-health-soft focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 sm:h-7"
+                  className={cn(
+                    'inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60 sm:h-7',
+                    isSuggested
+                      ? 'border-health bg-health-soft text-health-soft-foreground shadow-2xs hover:bg-health-soft/90'
+                      : isDoneToday
+                        ? 'border-border/80 bg-muted/45 text-muted-foreground hover:border-health/45 hover:text-foreground'
+                        : 'border-health/40 bg-health-soft/55 text-health-soft-foreground hover:border-health/75 hover:bg-health-soft',
+                  )}
                 >
                   {busy ? (
                     <Spinner className="size-3" aria-hidden="true" role="presentation" />
+                  ) : isSuggested ? (
+                    <Sparkles className="size-3 shrink-0 text-health" aria-hidden="true" />
                   ) : (
-                    <Pill className="size-3 shrink-0" />
+                    <Pill className="size-3 shrink-0" aria-hidden="true" />
                   )}
                   <span>
                     {med.name}
                     {med.dosage ? ` · ${med.dosage}` : ''}
                   </span>
+                  {badgeLabel ? (
+                    <span
+                      className={cn(
+                        'rounded-full px-1.5 py-0.5 text-xs leading-none',
+                        isSuggested
+                          ? 'bg-health/15 font-semibold text-health-soft-foreground'
+                          : 'bg-background/70 text-muted-foreground',
+                      )}
+                    >
+                      {badgeLabel}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
@@ -134,7 +170,7 @@ function HealthPage() {
         emptyDescription="把体温变化、退烧或维 D 用药时间记在一起，随时查看。"
         deleteDialogTitle="确认删除这条健康记录？"
         deleteSuccessToast="健康记录已删除"
-        getDateKey={(rec) => getLocalDateKeyFromISO(rec.recorded_at)}
+        getDateKey={getHealthDateKey}
         formatDailySummary={formatHealthSummary}
         describeRow={describeHealth}
         formatDeleteDescription={(rec) => {
@@ -142,6 +178,8 @@ function HealthPage() {
           return `将删除 ${formatLocalDateTimeShort(rec.recorded_at)} 的「${info.badge} · ${info.title}」，删除后不可恢复。`;
         }}
       />
+
+      <EntryGuardDialog {...guardDialogProps} />
     </div>
   );
 }

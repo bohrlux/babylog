@@ -74,13 +74,6 @@ func healthDedupeKey(babyID int64, subtype, recordedAt string, tempC *float64, m
 	)
 }
 
-func derefStr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
-}
-
 func derefInt(p *int) int {
 	if p == nil {
 		return 0

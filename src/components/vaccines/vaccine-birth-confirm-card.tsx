@@ -147,7 +147,7 @@ export function VaccineBirthConfirmCard({ pendingBirthDoses, birthDate, today }:
             <div
               key={dose.id}
               className={cn(
-                'flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-1.5 transition-all sm:w-auto sm:justify-start',
+                'flex w-full items-center justify-between gap-2.5 rounded-xl border px-2.5 py-1.5 transition-[background-color,border-color,opacity,box-shadow] sm:w-auto sm:justify-start',
                 entry.checked
                   ? 'border-border/80 bg-card shadow-2xs'
                   : 'border-dashed border-border/70 bg-card/45 opacity-65',

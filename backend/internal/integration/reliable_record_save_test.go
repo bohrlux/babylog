@@ -115,7 +115,8 @@ func TestReliableRecordSaveReconcile(t *testing.T) {
 		t.Fatal("保存结果与落库不一致")
 	}
 	// 2. 批量相同身份只创建一次，数据库重开后回执完全一致。
-	batch := map[string]any{"category": "batch", "payload": map[string]any{"feedings": []any{input["payload"]}, "cares": []any{map[string]any{"subtype": "bath", "recorded_at": "2026-11-23T01:00:00Z", "note": "合成"}}}}
+	batchFeed := map[string]any{"subtype": "formula", "amount_ml": 120, "recorded_at": "2026-11-23T00:30:00Z", "note": "合成批量喂养"}
+	batch := map[string]any{"category": "batch", "payload": map[string]any{"feedings": []any{batchFeed}, "cares": []any{map[string]any{"subtype": "bath", "recorded_at": "2026-11-23T01:00:00Z", "note": "合成"}}}}
 	batchPath := savePath(babyID, 2)
 	first := client.require(t, "POST", batchPath, batch, 200).Body.String()
 	if client.require(t, "POST", batchPath, batch, 200).Body.String() != first {

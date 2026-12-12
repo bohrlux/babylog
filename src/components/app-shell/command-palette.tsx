@@ -1,4 +1,4 @@
-import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useNavigate } from '@tanstack/react-router';
 import {
   Baby,
   Bath,
@@ -20,24 +20,27 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Kbd } from '@/components/ui/kbd';
 import { toast } from '@/components/ui/toast';
 import { useActiveBabyId } from '@/lib/baby';
-import { type CommandActionItem, filterCommandItems, groupCommandItems, isEditableTarget } from '@/lib/commands';
+import { type CommandActionItem, filterCommandItems, groupCommandItems } from '@/lib/commands';
 import { cn } from '@/lib/utils';
-import { getVisibleNavGroups, openContextualCreate } from '@/navigation/menu';
+import { getVisibleNavGroups } from '@/navigation/menu';
 import { useAuthStore } from '@/stores/auth';
-import { hasActiveOverlay, useOverlayStore } from '@/stores/overlays';
+import { useOverlayStore } from '@/stores/overlays';
 import { THEME_MODE_OPTIONS, usePreferencesStore } from '@/stores/preferences';
 
+interface CommandPaletteProps {
+  readonly open: boolean;
+  readonly onOpenChangeComplete?: (open: boolean) => void;
+}
+
 /**
- * 全局快捷命令面板（⌘K / Ctrl+K）与轻量单键快捷记一笔（N）：
- * 支持中文与关键词实时过滤、方向键与回车直达，所有操作均复用既有路由与统一浮层 Store。
+ * 全局快捷命令面板（⌘K / Ctrl+K）：
+ * 支持中文与关键词实时过滤、方向键与回车直达，所有操作均复用既有路由与统一浮层 Store；
+ * 全局快捷键监听已提升至 AppShell 常驻层，保证关闭态零挂载的同时随时可呼出。
  */
-export function CommandPalette() {
-  const open = useOverlayStore((state) => state.active === 'command-palette');
+export function CommandPalette({ open, onOpenChangeComplete }: CommandPaletteProps) {
   const closeOverlay = useOverlayStore((state) => state.close);
-  const toggle = useOverlayStore((state) => state.toggleCommandPalette);
 
   const navigate = useNavigate();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const user = useAuthStore((state) => state.user);
   const activeBabyId = useActiveBabyId();
   const openQuickCreate = useOverlayStore((state) => state.openQuickCreate);
@@ -50,31 +53,6 @@ export function CommandPalette() {
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const optionRefs = useRef<Record<number, HTMLButtonElement | null>>({});
-
-  // 监听全局快捷键：⌘K / Ctrl+K 切换命令面板（已有其他弹窗或抽屉打开时不强行叠开）；非输入态按 N 快速呼出记一笔。
-  useEffect(() => {
-    function handleGlobalKeyDown(event: KeyboardEvent) {
-      if (event.repeat || event.isComposing) return;
-      const key = event.key.toLowerCase();
-      const mod = event.metaKey || event.ctrlKey;
-
-      if (mod && key === 'k') {
-        if (!open && hasActiveOverlay()) return;
-        event.preventDefault();
-        toggle();
-        return;
-      }
-
-      if (!mod && !event.altKey && !event.shiftKey && key === 'n') {
-        if (activeBabyId === null || isEditableTarget(event.target) || hasActiveOverlay()) return;
-        event.preventDefault();
-        openContextualCreate(pathname);
-      }
-    }
-
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [open, toggle, pathname, activeBabyId]);
 
   useEffect(() => {
     if (!open) return;
@@ -275,6 +253,7 @@ export function CommandPalette() {
       onOpenChange={(nextOpen) => {
         if (!nextOpen) closeOverlay('command-palette');
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent
         showCloseButton={false}

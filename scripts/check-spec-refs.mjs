@@ -590,12 +590,24 @@ function runSelfTest() {
   }
 }
 
-if (process.argv.includes('--self-test')) {
+let runSelfTestFlag = false;
+let includeChanges = false;
+for (const arg of process.argv.slice(2)) {
+  if (arg === '--self-test') {
+    runSelfTestFlag = true;
+  } else if (arg === '--include-changes') {
+    includeChanges = true;
+  } else {
+    console.error(`未知参数：${arg}（仅支持 --self-test 或 --include-changes）`);
+    process.exit(1);
+  }
+}
+
+if (runSelfTestFlag) {
   runSelfTest();
   process.exit(0);
 }
 
-const includeChanges = process.argv.includes('--include-changes');
 const specs = loadSpecs(includeChanges);
 /** @type {string[]} */
 const errors = [];

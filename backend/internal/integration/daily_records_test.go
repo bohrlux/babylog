@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/records"
+	"github.com/nt1r/babylog/backend/internal/timeutil"
 )
 
 /*
@@ -459,24 +461,26 @@ func TestRecordsBatchCreateAtomicityAndSummaryIntegration(t *testing.T) {
 	}
 
 	onlyFeedRes := DecodeStatus[records.BatchCreateResult](t, client.Post(t, babyPath(b.ID, "/records/batch"), records.BatchCreateInput{
-		Feedings: []records.FeedingInput{{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(70), RecordedAt: ts}},
+		Feedings: []records.FeedingInput{{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(70), RecordedAt: "2026-11-23T08:00:00+08:00"}},
 	}), http.StatusCreated)
 	if len(onlyFeedRes.Feedings) != 1 || len(onlyFeedRes.Cares) != 0 {
 		t.Fatalf("仅喂养单边批次返回异常：%+v", onlyFeedRes)
 	}
 	onlyCareRes := DecodeStatus[records.BatchCreateResult](t, client.Post(t, babyPath(b.ID, "/records/batch"), records.BatchCreateInput{
-		Cares: []records.CareInput{{Subtype: records.CareSubtypeDiaper, DiaperKind: ptr("pee"), RecordedAt: ts}},
+		Cares: []records.CareInput{{Subtype: records.CareSubtypeDiaper, DiaperKind: ptr("pee"), RecordedAt: "2026-11-23T07:00:00+08:00"}},
 	}), http.StatusCreated)
 	if len(onlyCareRes.Feedings) != 0 || len(onlyCareRes.Cares) != 1 {
 		t.Fatalf("仅护理单边批次返回异常：%+v", onlyCareRes)
 	}
 
-	// 恰好 20 条上限（10 条喂养 + 10 条护理）应成功落库。
+	// 恰好 20 条上限（10 条喂养 + 10 条护理，按 30 分钟间隔错开时间点）应成功落库。
 	maxFeeds := make([]records.FeedingInput, 10)
 	maxCares := make([]records.CareInput, 10)
+	baseBatchTime := time.Date(2026, 11, 22, 1, 0, 0, 0, time.UTC)
 	for i := range 10 {
-		maxFeeds[i] = records.FeedingInput{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(50), RecordedAt: ts}
-		maxCares[i] = records.CareInput{Subtype: records.CareSubtypeDiaper, DiaperKind: ptr("pee"), RecordedAt: ts}
+		slotTS := baseBatchTime.Add(time.Duration(i) * 30 * time.Minute).Format(time.RFC3339)
+		maxFeeds[i] = records.FeedingInput{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(50), RecordedAt: slotTS}
+		maxCares[i] = records.CareInput{Subtype: records.CareSubtypeDiaper, DiaperKind: ptr("pee"), RecordedAt: slotTS}
 	}
 	maxRes := DecodeStatus[records.BatchCreateResult](t, client.Post(t, babyPath(b.ID, "/records/batch"), records.BatchCreateInput{
 		Feedings: maxFeeds,
@@ -643,6 +647,8 @@ func TestRecordsSmartDefaultsStarterAndEvolution(t *testing.T) {
 		starter.Sleep.SuggestedNapMin != records.DefaultStarterNapMin ||
 		starter.Sleep.SuggestedNightMin != records.DefaultStarterNightMin ||
 		starter.Health.LastTemperatureC != records.DefaultStarterTemp ||
+		starter.Health.Temperature.Mode != records.TempPredictionModeStarter ||
+		starter.Health.Temperature.ValueC != records.DefaultStarterTemp ||
 		len(starter.Feeding.FrequentMilkML) != 3 ||
 		starter.Feeding.FrequentMilkML[0] != 60 ||
 		starter.Feeding.FrequentMilkML[1] != 90 ||
@@ -667,7 +673,7 @@ func TestRecordsSmartDefaultsStarterAndEvolution(t *testing.T) {
 	s.AddSolid("胡萝卜泥", "", "", "2026-11-22T12:40:00Z")
 	s.AddSolid("牛油果泥", "", "", "2026-11-22T12:50:00Z")
 	s.AddSolid("香蕉泥", "几口", "", "2026-11-22T13:00:00Z")
-	s.AddSolid("香蕉泥", "半根", "like", "2026-11-22T13:10:00Z")
+	s.AddSolid("香蕉泥", "半根", "like", "2026-11-22T13:30:00Z")
 
 	// 小睡 40/45/50/120/45 分钟 → 中位数 45；夜觉 540/600/570 分钟 → 中位数 570。
 	s.AddSleep(records.SleepSubtypeNap, "2026-11-21T01:00:00Z", "2026-11-21T01:40:00Z")
@@ -817,6 +823,247 @@ func TestRecordsKeywordSearchAndCustomDateRange(t *testing.T) {
 }
 
 /*
+ * Spec: daily-records / Deterministic medicine alternation and routine prediction / Predict next medicine in cross-day alternating or rotating sequence; Suppress same-day repeat prefill while flagging taken medicines; Predict intra-day short-interval alternation and time-slot routine medicines
+ * 测试场景：验证跨日交替用药（含空格变体、偶发临时药与漏服顺延）、同日服药防重抑制与降权、近 24h 短间隔退烧交替、晚间分时段常服及多宝宝隔离。
+ * 业务背景：宝宝日常常隔日交替服用维生素 AD 与 D3，同时可能伴随每晚益生菌或生病期短间隔交替退烧药；预测接口必须在漏服与偶发干扰下准确推断当日轮换，并在今日已服后抑制重复预填且严格隔离不同宝宝。
+ * 前置数据：
+ * - 时钟与时区：2026-12-11 09:15+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：宝宝一（小汤圆）与宝宝二（小团子）
+ * - 前置业务记录：宝宝一写入跨日 AD/D3 交替（含无空格写法与同日偶发退烧药，跳过 12-10）及每晚 20:00 益生菌；宝宝二写入近 24h 布洛芬与对乙酰氨基酚交替序列
+ * 测试目标：
+ * 1. 验证宝宝一漏服一天后在 09:15 高置信预测维生素 D3（保留最新剂量与展示写法）、置顶 ranked_medicines 且默认健康子类型切向 medicine。
+ * 2. 验证宝宝一记录今日维生素 D3 后，同日抑制 AD/D3 重复预填，标记 taken_today 与 group_done_today 并降权排后，同时保持 recent_medicines 原近期顺序。
+ * 3. 验证推进时钟至晚间 20:10 后独立高置信预测常服益生菌，且宝宝二的近 24h 短间隔退烧药交替准确触发并严格与宝宝一隔离。
+ */
+func TestRecordsSmartDefaultsMedicineAlternationAndRoutines(t *testing.T) {
+	t.Parallel()
+
+	loc, err := timeutil.LoadLocation(defaultTimezone)
+	if err != nil {
+		t.Fatalf("加载默认时区失败：%v", err)
+	}
+	startNow := time.Date(2026, 12, 11, 9, 15, 0, 0, loc)
+	app := NewTestApp(t, WithClock(startNow))
+	s := app.Scenario()
+	baby1 := s.EnsureBaby(BabyParams{Nickname: "小汤圆"})
+	baby2 := s.EnsureBaby(BabyParams{Nickname: "小团子"})
+	s1 := s.ForBaby(baby1.ID)
+	s2 := s.ForBaby(baby2.ID)
+	client := app.Client()
+
+	// 前置造数：宝宝一建立 AD/D3 跨日交替（跳过 12-10，12-08 穿插同日偶发退烧药）及每晚 20:00 益生菌。
+	s1.AddMedicine("维生素AD", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 7, 8, 55, 0, 0, loc)))
+	s1.AddMedicine("维生素 D3", "2 粒", timeutil.FormatUTC(time.Date(2026, 12, 8, 9, 5, 0, 0, loc)))
+	s1.AddMedicine("小儿豉翘", "1 袋", timeutil.FormatUTC(time.Date(2026, 12, 8, 15, 0, 0, 0, loc)))
+	s1.AddMedicine("维生素 AD", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 9, 9, 0, 0, 0, loc)))
+	s1.AddMedicine("益生菌", "1 袋", timeutil.FormatUTC(time.Date(2026, 12, 8, 20, 0, 0, 0, loc)))
+	s1.AddMedicine("益生菌", "1 袋", timeutil.FormatUTC(time.Date(2026, 12, 9, 20, 10, 0, 0, loc)))
+	s1.AddMedicine("益生菌", "1 袋", timeutil.FormatUTC(time.Date(2026, 12, 10, 19, 55, 0, 0, loc)))
+
+	// 宝宝二建立近 24h 退烧药短间隔交替：00:00 布洛芬 → 04:00 对乙酰氨基酚 → 08:00 布洛芬（中位间隔 4h）。
+	s2.AddMedicine("布洛芬", "2.5 ml", timeutil.FormatUTC(time.Date(2026, 12, 11, 0, 0, 0, 0, loc)))
+	s2.AddMedicine("对乙酰氨基酚", "3 ml", timeutil.FormatUTC(time.Date(2026, 12, 11, 4, 0, 0, 0, loc)))
+	s2.AddMedicine("布洛芬", "2.5 ml", timeutil.FormatUTC(time.Date(2026, 12, 11, 8, 0, 0, 0, loc)))
+
+	b1URL := babyPath(baby1.ID, "/records/defaults?tz=Asia/Shanghai")
+	b2URL := babyPath(baby2.ID, "/records/defaults?tz=Asia/Shanghai")
+
+	// 1. 漏服一天后在 09:15 查询宝宝一：应高置信预测维生素 D3（2 粒），置顶 ranked_medicines 且默认健康子类型为 medicine。
+	resp1 := client.Get(t, b1URL)
+	got1 := DecodeOK[records.SmartDefaults](t, resp1)
+	if got1.Health.PredictedMedicine == nil ||
+		got1.Health.PredictedMedicine.Name != "维生素 D3" ||
+		got1.Health.PredictedMedicine.Dosage != "2 粒" ||
+		got1.Health.PredictedMedicine.Confidence != records.ConfidenceHigh ||
+		got1.Health.PredictedMedicine.Pattern != records.MedicinePatternCrossDayCycle {
+		t.Fatalf("跨日交替漏服一天后预期高置信预测维生素 D3(2 粒)，实际：%+v", got1.Health.PredictedMedicine)
+	}
+	if got1.Health.SuggestedSubtype == nil || *got1.Health.SuggestedSubtype != records.HealthSubtypeMedicine {
+		t.Fatalf("存在高置信待服补剂且无近期发烧时健康默认子类型预期 medicine，实际：%+v", got1.Health.SuggestedSubtype)
+	}
+	if len(got1.Health.RankedMedicines) < 2 || got1.Health.RankedMedicines[0].Name != "维生素 D3" || got1.Health.RankedMedicines[0].TakenToday {
+		t.Fatalf("ranked_medicines 应将待服维生素 D3 置顶：%+v", got1.Health.RankedMedicines)
+	}
+
+	// 2. 宝宝一今日 09:15 记录维生素 D3 后，推进 2 小时回读：同日应抑制 AD/D3 预填、标记已完成并降权排后，同时保持 recent_medicines 近期顺序。
+	s1.AddMedicine("维生素 D3", "2 粒", timeutil.FormatUTC(startNow))
+	app.Clock.Advance(2 * time.Hour)
+	resp2 := client.Get(t, b1URL)
+	got2 := DecodeOK[records.SmartDefaults](t, resp2)
+	if got2.Health.PredictedMedicine != nil {
+		t.Fatalf("今日已服轮换组 D3 且 11:15 非益生菌时段不应再高置信预填，实际：%+v", got2.Health.PredictedMedicine)
+	}
+	if len(got2.Health.RecentMedicines) == 0 || got2.Health.RecentMedicines[0].Name != "维生素 D3" {
+		t.Fatalf("recent_medicines 须保持最近优先顺序，首项预期维生素 D3，实际：%+v", got2.Health.RecentMedicines)
+	}
+	if len(got2.Health.RankedMedicines) < 3 || got2.Health.RankedMedicines[0].Name == "维生素 D3" || got2.Health.RankedMedicines[0].Name == "维生素 AD" {
+		t.Fatalf("今日已完成轮换组应降权排在未服药之后：%+v", got2.Health.RankedMedicines)
+	}
+	var seenD3Done, seenADGroupDone bool
+	for _, m := range got2.Health.RankedMedicines {
+		if m.Name == "维生素 D3" && m.TakenToday && m.GroupDoneToday {
+			seenD3Done = true
+		}
+		if m.Name == "维生素 AD" && !m.TakenToday && m.GroupDoneToday {
+			seenADGroupDone = true
+		}
+	}
+	if !seenD3Done || !seenADGroupDone {
+		t.Fatalf("预期 D3 标 taken_today+group_done_today 且 AD 标 group_done_today，实际：%+v", got2.Health.RankedMedicines)
+	}
+
+	// 3. 此时为 11:15（距宝宝二 08:00 布洛芬已过 3h15m >= 70% * 4h），核验宝宝二短间隔交替与跨宝宝隔离；再推进至 20:10 核验宝宝一晚间益生菌。
+	b2Got := DecodeOK[records.SmartDefaults](t, client.Get(t, b2URL))
+	if b2Got.Health.PredictedMedicine == nil ||
+		b2Got.Health.PredictedMedicine.Name != "对乙酰氨基酚" ||
+		b2Got.Health.PredictedMedicine.Dosage != "3 ml" ||
+		b2Got.Health.PredictedMedicine.Pattern != records.MedicinePatternIntradayAlternation {
+		t.Fatalf("宝宝二短间隔退烧药交替预期预测对乙酰氨基酚，实际：%+v", b2Got.Health.PredictedMedicine)
+	}
+	for _, m := range b2Got.Health.RankedMedicines {
+		if m.Name == "维生素 AD" || m.Name == "维生素 D3" || m.Name == "益生菌" {
+			t.Fatalf("宝宝二用药建议不应泄露宝宝一药品：%+v", b2Got.Health.RankedMedicines)
+		}
+	}
+
+	app.Clock.Advance(8*time.Hour + 55*time.Minute) // 20:10
+	gotEvening := DecodeOK[records.SmartDefaults](t, client.Get(t, b1URL))
+	if gotEvening.Health.PredictedMedicine == nil ||
+		gotEvening.Health.PredictedMedicine.Name != "益生菌" ||
+		gotEvening.Health.PredictedMedicine.Pattern != records.MedicinePatternTimeSlot ||
+		gotEvening.Health.PredictedMedicine.Confidence != records.ConfidenceHigh {
+		t.Fatalf("宝宝一晚间 20:10 应独立高置信预测益生菌，实际：%+v", gotEvening.Health.PredictedMedicine)
+	}
+}
+
+/*
+ * Spec: daily-records / Smart defaults endpoint for low-friction entry / Reject invalid IANA timezone parameter on smart defaults
+ * Spec: daily-records / Fever-aware body temperature prediction and dynamic chips / Use normal temperature baseline when no recent fever occurred; Track latest temperature and neighbor presets during active 24-hour fever monitoring
+ * Spec: daily-records / Predicted time chips from habitual clock clusters and stable intervals / Suggest habitual clock-time and elapsed interval time chips per subtype; Filter future timestamps and near-now redundant time suggestions
+ * 测试场景：验证默认接口非法时区 400 校验、体温与用药独立回溯隔离、常态/发烧双态体温预测与动态胶囊，以及习惯钟点与稳定间隔预测时间胶囊及未来/近现在过滤。
+ * 业务背景：发烧期间高频测温不应把日常 AD/D3 历史挤出查询窗口，退烧超过 24 小时后体温预填也不应停留在旧高热数值，同时时间胶囊须仅推荐已过且距当前超过 10 分钟的时刻。
+ * 前置数据：
+ * - 时钟与时区：2026-12-11 09:30+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆
+ * - 前置业务记录：步骤 2 写入 3 天前 AD/D3 交替、3 天前 38.8 ℃ 高热、连续多日早 08:00 正常体温（36.5 ℃，最新一笔为 12-10 20:00 的 36.7 ℃）与 30 条分散历史测温；步骤 3 写入 4h 稳定间隔发烧复测序列
+ * 测试目标：
+ * 1. 验证非法 ?tz=Invalid/Zone 返回 HTTP 400 中文错误。
+ * 2. 验证超过 24h 的既往发烧记录在常态下回归正常体温中位数 36.5 ℃（同时保留兼容字段 last_temperature_c 为最新单次测温 36.7 ℃ 与动态 5 档）、大量测温记录不挤出独立查询的 AD/D3 交替，且时间胶囊仅输出已过 08:00 习惯档并过滤未来与 10 分钟内项。
+ * 3. 验证近 24h 内发烧复测切换为发烧观测态（预填 38.6 ℃、同步 last_temperature_c 与邻近档位），并在 4h 间隔已过后输出间隔推算时间胶囊且绝不出现未来或 10 分钟内时间。
+ */
+func TestRecordsSmartDefaultsTemperatureAndTimeSuggestions(t *testing.T) {
+	t.Parallel()
+
+	loc, err := timeutil.LoadLocation(defaultTimezone)
+	if err != nil {
+		t.Fatalf("加载默认时区失败：%v", err)
+	}
+	startNow := time.Date(2026, 12, 11, 9, 30, 0, 0, loc)
+	app := NewTestApp(t, WithClock(startNow))
+	s := app.Scenario()
+	b := s.EnsureBaby()
+	client := app.Client()
+	defaultsURL := babyPath(b.ID, "/records/defaults?tz=Asia/Shanghai")
+
+	// 1. 非法 IANA 时区应直接返回 400 中文错误。
+	client.Get(t, babyPath(b.ID, "/records/defaults?tz=Invalid/Zone")).RequireError(t, http.StatusBadRequest, "时区")
+
+	// 前置造数：写入 3 天跨日 AD/D3 用药，随后写入超 40 条体温记录（含 3 天前 38.8℃ 旧发烧与连续 4 天 08:00 正常 36.5℃、09:25 近现在与 20:00 未来习惯点）。
+	s.AddMedicine("维生素 AD", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 7, 9, 0, 0, 0, loc)))
+	s.AddMedicine("维生素 D3", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 8, 9, 0, 0, 0, loc)))
+	s.AddMedicine("维生素 AD", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 9, 9, 0, 0, 0, loc)))
+	s.AddTemperature(38.8, timeutil.FormatUTC(time.Date(2026, 12, 8, 14, 0, 0, 0, loc)))
+	for day := 7; day <= 10; day++ {
+		s.AddTemperature(36.5, timeutil.FormatUTC(time.Date(2026, 12, day, 8, 2, 0, 0, loc)))
+		s.AddTemperature(36.6, timeutil.FormatUTC(time.Date(2026, 12, day, 9, 26, 0, 0, loc)))
+		eveningTemp := 36.5
+		if day == 10 {
+			eveningTemp = 36.7
+		}
+		s.AddTemperature(eveningTemp, timeutil.FormatUTC(time.Date(2026, 12, day, 20, 0, 0, 0, loc)))
+	}
+	// 额外补充 30 条 11 月底至 12 月初午后（13:00–18:00）分散正常测温，验证大量测温记录不影响体温与用药各自独立的 30 天回溯查询。
+	for i := 0; i < 30; i++ {
+		dayOffset := i / 3
+		hour := 13 + (i%3)*2
+		minute := (i * 11) % 60
+		ts := time.Date(2026, 11, 20+dayOffset, hour, minute, 0, 0, loc)
+		s.AddTemperature(36.5, timeutil.FormatUTC(ts))
+	}
+
+	// 2. 常态查询：回归正常体温中位数 36.5、保留兼容字段 last_temperature_c 为最新单次测温 36.7、5 档动态胶囊、AD/D3 未被测温挤出、时间胶囊仅含 08:00 习惯档。
+	normalGot := DecodeOK[records.SmartDefaults](t, client.Get(t, defaultsURL))
+	if normalGot.Health.LastTemperatureC != 36.7 {
+		t.Fatalf("常态查询应保留兼容字段 last_temperature_c=36.7，实际 %.1f", normalGot.Health.LastTemperatureC)
+	}
+	if normalGot.Health.Temperature.Mode != records.TempPredictionModeNormal ||
+		normalGot.Health.Temperature.ValueC != 36.5 ||
+		len(normalGot.Health.Temperature.Presets) != 5 ||
+		!slices.Contains(normalGot.Health.Temperature.Presets, 36.5) ||
+		!slices.Contains(normalGot.Health.Temperature.Presets, 38.5) {
+		t.Fatalf("常态体温预测与动态胶囊异常：%+v", normalGot.Health.Temperature)
+	}
+	if normalGot.Health.PredictedMedicine == nil || normalGot.Health.PredictedMedicine.Name != "维生素 D3" {
+		t.Fatalf("大量测温记录不应挤出独立回溯的 AD/D3 交替预测，实际：%+v", normalGot.Health.PredictedMedicine)
+	}
+	tempTips := normalGot.Health.TimeSuggestions[records.HealthSubtypeTemperature]
+	if len(tempTips) != 1 || tempTips[0].Source != records.TimeSuggestionSourceHabitClock {
+		t.Fatalf("09:30 查询应仅保留已过 08:00 习惯胶囊并过滤 09:26 与 20:00，实际：%+v", tempTips)
+	}
+	tipTime, err := timeutil.ParseTimestamp(tempTips[0].RecordedAt)
+	if err != nil || tipTime.In(loc).Hour() != 8 || tipTime.In(loc).Minute() != 0 {
+		t.Fatalf("习惯测温时间胶囊预期 08:00，实际：%+v", tempTips[0])
+	}
+
+	// 3. 写入近 24h 内 4 次（3 段稳定 4 小时间隔）发烧复测序列并推进时钟至次日 02:00（推算点 01:30 距今 30 分钟），验证发烧观测态与间隔推算胶囊。
+	s.AddTemperature(38.1, timeutil.FormatUTC(startNow))
+	app.Clock.Advance(4 * time.Hour) // 13:30
+	s.AddTemperature(38.4, timeutil.FormatUTC(app.Clock.Now()))
+	app.Clock.Advance(4 * time.Hour) // 17:30
+	s.AddTemperature(38.5, timeutil.FormatUTC(app.Clock.Now()))
+	app.Clock.Advance(4 * time.Hour) // 21:30
+	s.AddTemperature(38.6, timeutil.FormatUTC(app.Clock.Now()))
+	app.Clock.Advance(4*time.Hour + 30*time.Minute) // 次日 02:00，推算复测点 01:30 距今 30 分钟
+	feverNow := app.Clock.Now()
+
+	feverGot := DecodeOK[records.SmartDefaults](t, client.Get(t, defaultsURL))
+	if feverGot.Health.LastTemperatureC != 38.6 {
+		t.Fatalf("发烧观测态 last_temperature_c 预期 38.6，实际 %.1f", feverGot.Health.LastTemperatureC)
+	}
+	if feverGot.Health.Temperature.Mode != records.TempPredictionModeFever ||
+		feverGot.Health.Temperature.ValueC != 38.6 ||
+		feverGot.Health.Temperature.Reason == "" ||
+		!slices.Contains(feverGot.Health.Temperature.Presets, 38.6) {
+		t.Fatalf("发烧观测态体温预测异常：%+v", feverGot.Health.Temperature)
+	}
+	if feverGot.Health.SuggestedSubtype == nil || *feverGot.Health.SuggestedSubtype != records.HealthSubtypeTemperature {
+		t.Fatalf("发烧观测态健康默认子类型应优先为 temperature，实际：%+v", feverGot.Health.SuggestedSubtype)
+	}
+	feverTips := feverGot.Health.TimeSuggestions[records.HealthSubtypeTemperature]
+	if len(feverTips) == 0 || len(feverTips) > 2 {
+		t.Fatalf("发烧复测时间胶囊数量应在 1..2 之间，实际：%+v", feverTips)
+	}
+	hasInterval := false
+	for _, tip := range feverTips {
+		ts, parseErr := timeutil.ParseTimestamp(tip.RecordedAt)
+		if parseErr != nil {
+			t.Fatalf("解析时间胶囊失败：%v", parseErr)
+		}
+		if ts.After(feverNow.Add(-10 * time.Minute)) {
+			t.Fatalf("时间胶囊不得晚于 now-10m：%s (now=%s)", ts.Format(time.RFC3339), feverNow.Format(time.RFC3339))
+		}
+		if tip.Source == records.TimeSuggestionSourceInterval {
+			hasInterval = true
+		}
+	}
+	if !hasInterval {
+		t.Fatalf("稳定 4h 发烧复测间隔已过应产出 interval 类型时间胶囊，实际：%+v", feverTips)
+	}
+}
+
+/*
  * Spec: daily-records / Solid food first-try allergen tracking and unlocked ingredient summary / Persist first-try allergen fields and compute solids summary
  * 测试场景：验证辅食首次尝试标记（first_try）与排敏反应状态（none/watch/allergic）落库、切回非辅食子类型自动清空、非法状态返回 400，以及已解锁食材库与 3 天观察期统计和小宝宝间数据隔离。
  * 业务背景：6 月龄后添加辅食需要逐一排敏并观察 3 天窗口，切改为喝奶时旧辅食排敏列必须清空以免残留脏数据。
@@ -937,6 +1184,729 @@ func TestRecordsSolidFoodFirstTryAndAllergenSummary(t *testing.T) {
 	row := FirstRow[records.FeedingRecord](t, app, "id = ?", switchRec.ID)
 	if row.Subtype != records.FeedingSubtypeFormula || row.FirstTry || row.Reaction != nil {
 		t.Fatalf("辅食改配方奶后未清空 first_try/reaction：%+v", row)
+	}
+}
+
+/*
+ * Spec: daily-records / Time-of-day habit prediction across feeding, sleep, care, and default subtypes / Predict time-of-day feeding volume, median breast duration, and solid habits; Learn baby sleep boundary, time-slot median duration, and habitual duration chips; Predict custom care routines and default subtypes without prefilling stool details
+ * 测试场景：验证全四类记录的 ±2h 滚动时段预测（分时段奶量、中位亲喂时长、午间辅食、自学习睡眠分界与时段时长胶囊、晚间洗澡与多日周期自定义护理）及时区敏感性。
+ * 业务背景：宝宝白天与睡前奶量、上午与下午小睡时长、午间辅食与晚间洗澡都有明显作息节律，后端按请求 IANA 时区动态推算各品类默认值与默认子类型，同时严守大便观察绝不自动预填底线。
+ * 前置数据：
+ * - 时钟与时区：2026-12-11 06:50+08:00 起按步骤推进至 12:10、15:10、19:40、21:05 与次日 12-12 01:00 / 10:00（对比 Asia/Shanghai 与 UTC）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆
+ * - 前置业务记录：连续多日白天 120ml / 睡前 150ml 配方奶、亲喂（15/16/3 分钟）、午间 12:00 高铁米粉、上午 45m / 下午 95m 小睡与 19:30–06:45 跨夜夜觉（675 分钟）、晚间 19:30 洗澡与每 5 天剪指甲；步骤 4 写入跨 UTC 日界线（12-12 00:30+08:00）用药
+ * 测试目标：
+ * 1. 验证清晨 06:50 醒来时睡眠按宝宝习惯自学习夜觉分界（night / 675 分钟与动态夜觉胶囊），午间 12:10 高置信切到 solid 并预填高铁米粉、中位亲喂时长保持 15 分钟不被单次 3 分钟拉偏。
+ * 2. 验证下午 15:10 醒来时段睡眠按宝宝历史返回下午长觉 95 分钟与动态小睡时长胶囊，且护理每 5 天剪指甲周期到期时高置信预测 other（剪指甲）且不涉及任何大便性状/颜色预填。
+ * 3. 验证晚间 19:40（未洗澡）护理默认子类型切到 bath、睡前 21:05 喂养时段奶量推荐 150 ml。
+ * 4. 验证跨 UTC 日界线（12-12 00:30+08:00）用药记录在 12-12 10:00+08:00（02:00Z）查询时，Asia/Shanghai 判定为今日已服而 UTC 判定为昨日未服。
+ */
+func TestRecordsSmartDefaultsTimeOfDayFeedingSleepCareAndSubtypes(t *testing.T) {
+	t.Parallel()
+
+	loc, err := timeutil.LoadLocation(defaultTimezone)
+	if err != nil {
+		t.Fatalf("加载默认时区失败：%v", err)
+	}
+	morningNow := time.Date(2026, 12, 11, 6, 50, 0, 0, loc)
+	app := NewTestApp(t, WithClock(morningNow))
+	s := app.Scenario()
+	b := s.EnsureBaby()
+	client := app.Client()
+	shanghaiURL := babyPath(b.ID, "/records/defaults?tz=Asia/Shanghai")
+
+	// 前置造数：多日分时段喂养、夜觉与上下午小睡、洗澡及周期性自定义护理。
+	for day := 8; day <= 10; day++ {
+		s.AddFormula(120, timeutil.FormatUTC(time.Date(2026, 12, day, 9, 30, 0, 0, loc)))
+		s.AddSolid("高铁米粉", "半碗", "like", timeutil.FormatUTC(time.Date(2026, 12, day, 12, 0, 0, 0, loc)))
+		s.AddFormula(150, timeutil.FormatUTC(time.Date(2026, 12, day, 21, 0, 0, 0, loc)))
+		s.AddSleep(
+			records.SleepSubtypeNight,
+			timeutil.FormatUTC(time.Date(2026, 12, day-1, 19, 30, 0, 0, loc)),
+			timeutil.FormatUTC(time.Date(2026, 12, day, 6, 45, 0, 0, loc)),
+		)
+		s.AddSleep(
+			records.SleepSubtypeNap,
+			timeutil.FormatUTC(time.Date(2026, 12, day, 9, 30, 0, 0, loc)),
+			timeutil.FormatUTC(time.Date(2026, 12, day, 10, 15, 0, 0, loc)),
+		)
+		s.AddSleep(
+			records.SleepSubtypeNap,
+			timeutil.FormatUTC(time.Date(2026, 12, day, 13, 30, 0, 0, loc)),
+			timeutil.FormatUTC(time.Date(2026, 12, day, 15, 5, 0, 0, loc)),
+		)
+		s.AddBath(timeutil.FormatUTC(time.Date(2026, 12, day, 19, 30, 0, 0, loc)))
+	}
+	s.AddDirectBreast("left", 15, timeutil.FormatUTC(time.Date(2026, 12, 8, 16, 0, 0, 0, loc)))
+	s.AddDirectBreast("right", 16, timeutil.FormatUTC(time.Date(2026, 12, 9, 16, 0, 0, 0, loc)))
+	s.AddDirectBreast("left", 3, timeutil.FormatUTC(time.Date(2026, 12, 10, 16, 0, 0, 0, loc)))
+	s.AddOtherCare("剪指甲", timeutil.FormatUTC(time.Date(2026, 11, 26, 14, 0, 0, 0, loc)))
+	s.AddOtherCare("剪指甲", timeutil.FormatUTC(time.Date(2026, 12, 1, 14, 0, 0, 0, loc)))
+	s.AddOtherCare("剪指甲", timeutil.FormatUTC(time.Date(2026, 12, 6, 14, 0, 0, 0, loc)))
+
+	// 1. 清晨 06:50 自学习夜觉分界与夜觉习惯胶囊，午间 12:10 命中午间辅食与亲喂中位 15 分钟。
+	morningGot := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	if morningGot.Sleep.SuggestedSubtype == nil || *morningGot.Sleep.SuggestedSubtype != records.SleepSubtypeNight ||
+		morningGot.Sleep.SuggestedDurationMin == nil || *morningGot.Sleep.SuggestedDurationMin != 675 ||
+		!slices.Contains(morningGot.Sleep.NightDurationPresets, 675) {
+		t.Fatalf("清晨 06:50 预期自学习夜觉 675 分钟与动态夜觉胶囊，实际：%+v", morningGot.Sleep)
+	}
+
+	app.Clock.Advance(5*time.Hour + 20*time.Minute) // 12:10
+	lunchGot := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	if lunchGot.Feeding.SuggestedSubtype == nil || *lunchGot.Feeding.SuggestedSubtype != records.FeedingSubtypeSolid {
+		t.Fatalf("午间 12:10 预期 feeding.suggested_subtype=solid，实际：%+v", lunchGot.Feeding.SuggestedSubtype)
+	}
+	if lunchGot.Feeding.PredictedSolid == nil ||
+		lunchGot.Feeding.PredictedSolid.Food != "高铁米粉" ||
+		lunchGot.Feeding.PredictedSolid.Amount != "半碗" ||
+		lunchGot.Feeding.PredictedSolid.Confidence != records.ConfidenceHigh {
+		t.Fatalf("午间 12:10 预期高置信预填高铁米粉(半碗)，实际：%+v", lunchGot.Feeding.PredictedSolid)
+	}
+	if lunchGot.Feeding.SuggestedBreastDurationMin != 15 {
+		t.Fatalf("亲喂中位时长预期 15 分钟（不受单次 3 分钟拉偏），实际 %d", lunchGot.Feeding.SuggestedBreastDurationMin)
+	}
+
+	// 2. 下午 15:10：睡眠返回下午长觉 95 分钟与动态时长胶囊；护理每 5 天剪指甲周期到期且绝无大便预填字段。
+	app.Clock.Advance(3 * time.Hour) // 15:10
+	afternoonGot := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	if afternoonGot.Sleep.SuggestedSubtype == nil || *afternoonGot.Sleep.SuggestedSubtype != records.SleepSubtypeNap ||
+		afternoonGot.Sleep.SuggestedDurationMin == nil || *afternoonGot.Sleep.SuggestedDurationMin != 95 ||
+		afternoonGot.Sleep.SuggestedDurationReason == "" {
+		t.Fatalf("下午 15:10 预期小睡时段中位数 95 分钟，实际：%+v", afternoonGot.Sleep)
+	}
+	if !slices.Contains(afternoonGot.Sleep.NapDurationPresets, 95) || !slices.Contains(afternoonGot.Sleep.NapDurationPresets, 45) {
+		t.Fatalf("小睡动态习惯胶囊应包含 45 与 95 分钟：%+v", afternoonGot.Sleep.NapDurationPresets)
+	}
+	if afternoonGot.Care.PredictedOther == nil ||
+		afternoonGot.Care.PredictedOther.Title != "剪指甲" ||
+		afternoonGot.Care.PredictedOther.Confidence != records.ConfidenceHigh ||
+		afternoonGot.Care.SuggestedSubtype == nil || *afternoonGot.Care.SuggestedSubtype != records.CareSubtypeOther {
+		t.Fatalf("下午 15:10 预期每 5 天剪指甲周期到期并推荐 other，实际：%+v", afternoonGot.Care)
+	}
+
+	// 3. 晚间 19:40（未洗澡）护理默认子类型切到 bath；睡前 21:05 喂养时段奶量推荐 150 ml。
+	app.Clock.Advance(4*time.Hour + 30*time.Minute) // 19:40
+	bathGot := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	if bathGot.Care.SuggestedSubtype == nil || *bathGot.Care.SuggestedSubtype != records.CareSubtypeBath {
+		t.Fatalf("晚间 19:40 未洗应推荐 bath，实际：%+v", bathGot.Care)
+	}
+
+	app.Clock.Advance(1*time.Hour + 25*time.Minute) // 21:05
+	bedtimeGot := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	if bedtimeGot.Feeding.SuggestedMilkML == nil || *bedtimeGot.Feeding.SuggestedMilkML != 150 {
+		t.Fatalf("睡前 21:05 预期时段奶量 150 ml，实际：%+v", bedtimeGot.Feeding)
+	}
+
+	// 4. 跨 UTC 日界线验证：写入 12-12 00:30+08:00（12-11 16:30Z）用药，在 12-12 10:00+08:00（12-12 02:00Z）分别按 Asia/Shanghai 与 UTC 查询今日已服状态。
+	app.Clock.Advance(3*time.Hour + 55*time.Minute) // 2026-12-12 01:00+08:00 = 2026-12-11 17:00Z
+	s.AddMedicine("维生素 D3", "1 粒", timeutil.FormatUTC(time.Date(2026, 12, 12, 0, 30, 0, 0, loc)))
+	app.Clock.Advance(9 * time.Hour) // 2026-12-12 10:00+08:00 = 2026-12-12 02:00Z
+	shTZ := DecodeOK[records.SmartDefaults](t, client.Get(t, shanghaiURL))
+	utcTZ := DecodeOK[records.SmartDefaults](t, client.Get(t, babyPath(b.ID, "/records/defaults?tz=UTC")))
+	if len(shTZ.Health.RankedMedicines) == 0 || !shTZ.Health.RankedMedicines[0].TakenToday {
+		t.Fatalf("Asia/Shanghai 下 12-12 00:30+08:00 用药应判定为今日已服：%+v", shTZ.Health.RankedMedicines)
+	}
+	if len(utcTZ.Health.RankedMedicines) == 0 || utcTZ.Health.RankedMedicines[0].TakenToday {
+		t.Fatalf("UTC 下 12-11 16:30Z 用药不应判定为 12-12 今日已服：%+v", utcTZ.Health.RankedMedicines)
+	}
+}
+
+type entryGuardErrorResponse struct {
+	Code     string                      `json:"code"`
+	Error    string                      `json:"error"`
+	Warnings []records.EntryGuardWarning `json:"warnings"`
+}
+
+func requireEntryGuard409(t *testing.T, resp *Response) entryGuardErrorResponse {
+	t.Helper()
+	got := DecodeStatus[entryGuardErrorResponse](t, resp, http.StatusConflict)
+	if got.Code != records.EntryGuardCode {
+		t.Fatalf("Entry Guard 409 预期错误码 %q，实际 %q（error=%q）", records.EntryGuardCode, got.Code, got.Error)
+	}
+	if len(got.Warnings) == 0 {
+		t.Fatalf("Entry Guard 409 预期返回非空 warnings，实际为空（error=%q）", got.Error)
+	}
+	return got
+}
+
+/*
+ * Spec: daily-records / Entry Guard near-time duplicate and sleep overlap detection / Flag suspected near-time duplicates across feeding, care, and health; Allow legitimate co-occurring feeding, care, and health exceptions; Flag strict sleep interval overlap while allowing adjacent non-overlapping sleep
+ * 测试场景：验证 Entry Guard 对四类日常记录的 ±15 分钟疑似重复、育儿例外放行、前/同/后时间差截断及睡眠严格重叠判定。
+ * 业务背景：家长在疲劳或双人协作录入时容易在短时间内误重复记账或录重睡眠区间，但亲喂补配方奶、嘘嘘后拉便便、多药同服与夜醒接觉属于高频合理场景，须精准区分并保证拦截时零脏写。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 18:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆（2026-07-15，female）
+ * - 前置业务记录：基准配方奶、瓶喂母乳、亲喂左侧、辅食、尿布、洗澡、自定义护理、体温、用药与白天小睡记录
+ * 测试目标：
+ * 1. 验证喂养/护理/健康在 ±15 分钟内（含补录命中更晚记录、亲喂左→右换侧及命中超 3 条截断）返回 409 ENTRY_GUARD_WARNING 且 SQLite 零新增。
+ * 2. 验证亲喂接配方奶/瓶喂母乳、混合瓶喂、辅食配奶、异名辅食、纯嘘嘘接纯便便、异名护理、异名用药以及生长/长牙记录均直接 201 放行。
+ * 3. 验证睡眠跨子类型严格重叠返回 409 含重叠分钟且零新增，而端点相接与间隔 10 分钟的相邻睡眠直接 201 落库。
+ */
+func TestRecordsEntryGuardDuplicateMatrixAndSleepOverlap(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	client := app.Client()
+	s := app.Scenario()
+	b := s.EnsureBaby()
+
+	// 前置造数：准备不同时间段的基准记录，避免各子项彼此串窗。
+	s.AddFormula(90, "2026-11-23T09:00:00+08:00")
+	s.AddBottleBreast(80, "2026-11-23T10:00:00+08:00")
+	s.AddDirectBreast("left", 15, "2026-11-23T11:00:00+08:00")
+	s.AddSolid("米粉", "半碗", "like", "2026-11-23T12:00:00+08:00")
+	s.AddDiaper("pee", "", "", "2026-11-23T13:00:00+08:00")
+	s.AddBath("2026-11-23T14:00:00+08:00")
+	s.AddOtherCare("抚触", "2026-11-23T15:00:00+08:00")
+	s.AddTemperature(37.2, "2026-11-23T16:00:00+08:00")
+	s.AddMedicine("维生素 D3", "1粒", "2026-11-23T16:30:00+08:00")
+	s.AddSleep(records.SleepSubtypeNap, "2026-11-23T13:00:00+08:00", "2026-11-23T14:30:00+08:00")
+
+	// 额外强写 3 条临近配方奶，使 09:00 窗口内共有 4 条配方奶用于核验截断前 3 条 + total_matches=4。
+	for _, ts := range []string{
+		"2026-11-23T09:03:00+08:00",
+		"2026-11-23T09:07:00+08:00",
+		"2026-11-23T09:12:00+08:00",
+	} {
+		DecodeStatus[struct {
+			Record records.FeedingRecord `json:"record"`
+		}](t, client.Post(t, babyPath(b.ID, "/records/feeding?force=true"), records.FeedingInput{
+			Subtype:    records.FeedingSubtypeFormula,
+			AmountML:   ptr(90),
+			RecordedAt: ts,
+		}), http.StatusCreated)
+	}
+
+	baseFeeds := CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID)
+	baseCares := CountRows[records.CareRecord](t, app, "baby_id = ?", b.ID)
+	baseHealths := CountRows[records.HealthRecord](t, app, "baby_id = ?", b.ID)
+	baseSleeps := CountRows[records.SleepRecord](t, app, "baby_id = ?", b.ID)
+
+	// 1. 验证喂养/护理/健康疑似重复全部返回 409 ENTRY_GUARD_WARNING、带准确方向与截断总数且零新增。
+	// 补录更早时刻（08:58）：命中的 4 条均在后方（delta_min > 0），应截断前 3 条且 total_matches=4。
+	dupFormula := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(100),
+		RecordedAt: "2026-11-23T08:58:00+08:00",
+	}))
+	wFormula := dupFormula.Warnings[0]
+	if wFormula.Kind != records.EntryGuardKindNearDuplicate || wFormula.TotalMatches != 4 || len(wFormula.Matches) != 3 {
+		t.Fatalf("配方奶多条重复截断异常：%+v", wFormula)
+	}
+	if wFormula.Matches[0].DeltaMin == nil || *wFormula.Matches[0].DeltaMin != 2 {
+		t.Fatalf("补录命中更晚记录时最近 delta_min 应为 +2，实际 %+v", wFormula.Matches[0])
+	}
+
+	// 瓶喂母乳重复、亲喂左→右换侧重复、同名辅食重复。
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:     records.FeedingSubtypeBreast,
+		FeedingMode: ptr("bottle"),
+		AmountML:    ptr(70),
+		RecordedAt:  "2026-11-23T10:15:00+08:00",
+	}))
+	dupBreast := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:     records.FeedingSubtypeBreast,
+		FeedingMode: ptr("direct"),
+		BreastSide:  ptr("right"),
+		DurationMin: ptr(12),
+		RecordedAt:  "2026-11-23T11:05:00+08:00",
+	}))
+	if len(dupBreast.Warnings[0].Matches) == 0 || dupBreast.Warnings[0].Matches[0].DeltaMin == nil || *dupBreast.Warnings[0].Matches[0].DeltaMin != -5 {
+		t.Fatalf("亲喂晚 5 分钟应返回 delta_min=-5，实际 %+v", dupBreast.Warnings[0])
+	}
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("  米粉 "),
+		RecordedAt: "2026-11-23T12:10:00+08:00",
+	}))
+
+	// 护理：嘘嘘↔嘘嘘、both↔嘘嘘、洗澡↔洗澡、同名自定义护理。
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/care"), records.CareInput{
+		Subtype:    records.CareSubtypeDiaper,
+		DiaperKind: ptr("pee"),
+		RecordedAt: "2026-11-23T13:06:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/care"), records.CareInput{
+		Subtype:    records.CareSubtypeDiaper,
+		DiaperKind: ptr("both"),
+		RecordedAt: "2026-11-23T13:08:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/care"), records.CareInput{
+		Subtype:    records.CareSubtypeBath,
+		RecordedAt: "2026-11-23T14:10:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/care"), records.CareInput{
+		Subtype:    records.CareSubtypeOther,
+		CareTitle:  ptr(" 抚触 "),
+		RecordedAt: "2026-11-23T15:05:00+08:00",
+	}))
+
+	// 健康：体温复测、同名药品大小写不敏感。
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/health"), records.HealthInput{
+		Subtype:      records.HealthSubtypeTemperature,
+		TemperatureC: ptr(38.1),
+		RecordedAt:   "2026-11-23T16:10:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/health"), records.HealthInput{
+		Subtype:      records.HealthSubtypeMedicine,
+		MedicineName: ptr("维生素 d3"),
+		RecordedAt:   "2026-11-23T16:40:00+08:00",
+	}))
+
+	if CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID) != baseFeeds ||
+		CountRows[records.CareRecord](t, app, "baby_id = ?", b.ID) != baseCares ||
+		CountRows[records.HealthRecord](t, app, "baby_id = ?", b.ID) != baseHealths {
+		t.Fatal("Entry Guard 409 拦截后不应向数据库写入任何记录")
+	}
+
+	// 2. 验证合法例外（亲喂接配方奶/瓶喂母乳、混合瓶喂、辅食配奶、异名辅食、纯嘘嘘接纯便便、异名护理、异名用药及生长/长牙）全部直接 201 放行。
+	s.AddFormula(60, "2026-11-23T11:05:00+08:00")                // 亲喂后 5 分钟补配方奶
+	s.AddBottleBreast(50, "2026-11-23T11:06:00+08:00")           // 亲喂后 6 分钟补瓶喂母乳
+	s.AddFormula(40, "2026-11-23T10:05:00+08:00")                // 瓶喂母乳后 5 分钟补配方奶
+	s.AddFormula(80, "2026-11-23T12:05:00+08:00")                // 辅食后 5 分钟喝配方奶
+	s.AddSolid("苹果泥", "两勺", "like", "2026-11-23T12:06:00+08:00") // 异名辅食
+	s.AddDiaper("poop", "soft", "yellow", "2026-11-23T13:05:00+08:00")
+	s.AddOtherCare("剪指甲", "2026-11-23T15:05:00+08:00")
+	s.AddMedicine("益生菌", "1袋", "2026-11-23T16:35:00+08:00")
+	s.AddGrowth(GrowthParams{WeightKg: ptr(6.8), RecordedAt: "2026-11-23T12:00:00+08:00"})
+	s.AddGrowth(GrowthParams{WeightKg: ptr(6.8), RecordedAt: "2026-11-23T12:05:00+08:00"})
+	s.AddTooth("下中切牙", "2026-11-23T12:00:00+08:00")
+	s.AddTooth("下中切牙", "2026-11-23T12:05:00+08:00")
+
+	if got := CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID); got != baseFeeds+5 {
+		t.Fatalf("喂养例外放行后预期 %d 条，实际 %d", baseFeeds+5, got)
+	}
+	if got := CountRows[records.CareRecord](t, app, "baby_id = ?", b.ID); got != baseCares+2 {
+		t.Fatalf("护理例外放行后预期 %d 条，实际 %d", baseCares+2, got)
+	}
+	if got := CountRows[records.HealthRecord](t, app, "baby_id = ?", b.ID); got != baseHealths+5 {
+		t.Fatalf("健康例外与生长放行后预期 %d 条，实际 %d", baseHealths+5, got)
+	}
+
+	// 3. 验证睡眠跨子类型严格重叠返回 409（含重叠 30 分钟），端点相接与间隔 10 分钟的相邻睡眠直接 201。
+	ovErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/sleep"), records.SleepInput{
+		Subtype:   records.SleepSubtypeNight,
+		StartedAt: "2026-11-23T14:00:00+08:00",
+		EndedAt:   "2026-11-23T15:00:00+08:00",
+	}))
+	if ovErr.Warnings[0].Kind != records.EntryGuardKindSleepOverlap ||
+		len(ovErr.Warnings[0].Matches) == 0 ||
+		ovErr.Warnings[0].Matches[0].OverlapMin == nil ||
+		*ovErr.Warnings[0].Matches[0].OverlapMin != 30 {
+		t.Fatalf("睡眠重叠告警内容异常：%+v", ovErr.Warnings[0])
+	}
+	if got := CountRows[records.SleepRecord](t, app, "baby_id = ?", b.ID); got != baseSleeps {
+		t.Fatalf("睡眠重叠 409 后不应写入记录，实际 %d", got)
+	}
+
+	// 端点正好相接（14:30-15:00）与间隔 10 分钟（15:10-15:40）均直接 201。
+	s.AddSleep(records.SleepSubtypeNap, "2026-11-23T14:30:00+08:00", "2026-11-23T15:00:00+08:00")
+	s.AddSleep(records.SleepSubtypeNap, "2026-11-23T15:10:00+08:00", "2026-11-23T15:40:00+08:00")
+	if got := CountRows[records.SleepRecord](t, app, "baby_id = ?", b.ID); got != baseSleeps+2 {
+		t.Fatalf("不重叠睡眠放行后预期 %d 条，实际 %d", baseSleeps+2, got)
+	}
+}
+
+/*
+ * Spec: daily-records / Entry Guard numeric outlier detection / Flag abnormal milk volume and direct breastfeeding duration using baby history and cold-start fallbacks; Flag abnormal nap, night sleep, and extreme body temperature values
+ * 测试场景：验证 Entry Guard 对奶量（冷启动与 30 条中位数基线）、亲喂时长、小睡/夜觉时长及极端体温的数值离群识别与克制放行。
+ * 业务背景：宝宝不同月龄奶量差异巨大，须结合该宝宝近期真实历史自适应识别手滑输错数字，同时对混合喂养低量补喂、短时安抚亲喂与常见发烧（如 38.6 ℃）保持零误报。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 18:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆（2026-07-15，female）
+ * - 前置业务记录：冷启动阶段无历史记录；步骤 2 经真实 API 写入 5 条历史奶量（中位数 90 ml）与 5 条历史亲喂（中位数 30 分钟）
+ * 测试目标：
+ * 1. 验证冷启动下极低奶量（9 ml）与超兜底奶量（310 ml）返回 409 且零落库，而 30 ml 补喂与 120 ml 正常奶量直接 201。
+ * 2. 验证写入 5 条历史奶量（混合配方奶与瓶喂母乳，中位数 90 ml）与 5 条亲喂（30 分钟）后，基线阈值自适应生效（200 ml 与 80 分钟触发 409 携带中位数元数据，150 ml、70 分钟与 3 分钟安抚奶直接 201）。
+ * 3. 验证小睡/夜觉异常时长与极端体温（35.0 ℃ / 40.8 ℃）返回 409 零落库，而 38.6 ℃ 常见发烧直接 201 放行。
+ */
+func TestRecordsEntryGuardNumericOutliersAndBaselines(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	client := app.Client()
+	s := app.Scenario()
+	b := s.EnsureBaby()
+
+	// 1. 冷启动（< 5 条历史）：9 ml 极低与 310 ml 偏高返回 409，30 ml 补喂与 120 ml 直接 201。
+	lowErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(9),
+		RecordedAt: "2026-11-22T08:00:00+08:00",
+	}))
+	if lowErr.Warnings[0].Kind != records.EntryGuardKindNumericOutlier ||
+		lowErr.Warnings[0].Metric != records.EntryGuardMetricAmountML ||
+		lowErr.Warnings[0].Direction != records.EntryGuardDirectionLow {
+		t.Fatalf("9 ml 离群字段异常：%+v", lowErr.Warnings[0])
+	}
+	coldHighErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(310),
+		RecordedAt: "2026-11-22T08:30:00+08:00",
+	}))
+	if coldHighErr.Warnings[0].Threshold == nil || *coldHighErr.Warnings[0].Threshold != 300 {
+		t.Fatalf("冷启动高奶量阈值应为 300 ml，实际 %+v", coldHighErr.Warnings[0])
+	}
+	if got := CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID); got != 0 {
+		t.Fatalf("冷启动离群拦截后 feeding_records 应为 0 行，实际 %d", got)
+	}
+
+	// 写入 5 条历史奶量（混合配方奶与瓶喂母乳，[30, 80, 90, 90, 120] -> 中位数 90 ml，阈值 max(180, 170) = 180）。
+	s.AddFormula(30, "2026-11-22T09:00:00+08:00")
+	s.AddBottleBreast(80, "2026-11-22T11:00:00+08:00")
+	s.AddFormula(90, "2026-11-22T13:00:00+08:00")
+	s.AddBottleBreast(90, "2026-11-22T15:00:00+08:00")
+	s.AddFormula(120, "2026-11-22T17:00:00+08:00")
+
+	// 2. 验证历史中位数基线对奶量与亲喂时长自适应生效。
+	histMilkErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(200),
+		RecordedAt: "2026-11-22T20:00:00+08:00",
+	}))
+	wm := histMilkErr.Warnings[0]
+	if wm.BaselineMedian == nil || *wm.BaselineMedian != 90 || wm.SampleCount != 5 || wm.Threshold == nil || *wm.Threshold != 180 {
+		t.Fatalf("历史奶量离群基线元数据异常：%+v", wm)
+	}
+	s.AddFormula(150, "2026-11-22T20:00:00+08:00") // <= 180 直接放行
+
+	// 亲喂冷启动 70 分钟拦截，3 分钟安抚奶放行；随后建立 5 条 30 分钟历史使阈值升至 75 分钟。
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:     records.FeedingSubtypeBreast,
+		FeedingMode: ptr("direct"),
+		BreastSide:  ptr("left"),
+		DurationMin: ptr(70),
+		RecordedAt:  "2026-11-22T21:00:00+08:00",
+	}))
+	s.AddDirectBreast("left", 3, "2026-11-22T21:00:00+08:00")
+	for i, ts := range []string{
+		"2026-11-23T01:00:00+08:00",
+		"2026-11-23T03:00:00+08:00",
+		"2026-11-23T05:00:00+08:00",
+		"2026-11-23T07:00:00+08:00",
+		"2026-11-23T09:00:00+08:00",
+	} {
+		side := "left"
+		if i%2 == 1 {
+			side = "right"
+		}
+		s.AddDirectBreast(side, 30, ts)
+	}
+	// 此时 6 条历史 [3,30,30,30,30,30] 中位数仍为 30 -> 阈值 75 分钟：70 分钟放行，80 分钟拦截。
+	s.AddDirectBreast("left", 70, "2026-11-23T11:00:00+08:00")
+	breastHighErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:     records.FeedingSubtypeBreast,
+		FeedingMode: ptr("direct"),
+		BreastSide:  ptr("right"),
+		DurationMin: ptr(80),
+		RecordedAt:  "2026-11-23T13:00:00+08:00",
+	}))
+	if breastHighErr.Warnings[0].Metric != records.EntryGuardMetricBreastDurationMin ||
+		breastHighErr.Warnings[0].BaselineMedian == nil || *breastHighErr.Warnings[0].BaselineMedian != 30 {
+		t.Fatalf("亲喂历史离群元数据异常：%+v", breastHighErr.Warnings[0])
+	}
+
+	// 3. 验证小睡/夜觉异常时长与极端体温返回 409 且零落库，38.6 ℃ 常见发烧直接 201。
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/sleep"), records.SleepInput{
+		Subtype:   records.SleepSubtypeNap,
+		StartedAt: "2026-11-23T09:00:00+08:00",
+		EndedAt:   "2026-11-23T09:03:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/sleep"), records.SleepInput{
+		Subtype:   records.SleepSubtypeNap,
+		StartedAt: "2026-11-23T09:00:00+08:00",
+		EndedAt:   "2026-11-23T13:10:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/sleep"), records.SleepInput{
+		Subtype:   records.SleepSubtypeNight,
+		StartedAt: "2026-11-22T22:00:00+08:00",
+		EndedAt:   "2026-11-22T22:20:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/sleep"), records.SleepInput{
+		Subtype:   records.SleepSubtypeNight,
+		StartedAt: "2026-11-21T20:00:00+08:00",
+		EndedAt:   "2026-11-22T11:20:00+08:00",
+	}))
+	if got := CountRows[records.SleepRecord](t, app, "baby_id = ?", b.ID); got != 0 {
+		t.Fatalf("异常睡眠时长拦截后 sleep_records 应为 0 行，实际 %d", got)
+	}
+
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/health"), records.HealthInput{
+		Subtype:      records.HealthSubtypeTemperature,
+		TemperatureC: ptr(35.0),
+		RecordedAt:   "2026-11-23T14:00:00+08:00",
+	}))
+	requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/health"), records.HealthInput{
+		Subtype:      records.HealthSubtypeTemperature,
+		TemperatureC: ptr(40.8),
+		RecordedAt:   "2026-11-23T14:30:00+08:00",
+	}))
+	if got := CountRows[records.HealthRecord](t, app, "baby_id = ?", b.ID); got != 0 {
+		t.Fatalf("极端体温拦截后 health_records 应为 0 行，实际 %d", got)
+	}
+	feverRec := s.AddTemperature(38.6, "2026-11-23T15:00:00+08:00")
+	if feverRec.TemperatureC == nil || *feverRec.TemperatureC != 38.6 {
+		t.Fatalf("38.6 ℃ 常见发烧应直接 201 落库，实际 %+v", feverRec)
+	}
+}
+
+/*
+ * Spec: daily-records / Entry Guard soft-confirmation override, edit dirty-field scoping, and atomic batch evaluation / Persist confirmed record via force override while still rejecting invalid payloads; Scope edit Entry Guard to exclude self and skip unchanged dimensions
+ * 测试场景：验证多告警聚合、?force=true 软确认放行不削弱硬校验 400、非法 force 参数拒绝，以及编辑 PUT 排除自身与按脏字段精准触发。
+ * 业务背景：当家长确认极端数值或补喂属于真实例外时须支持一键放行，同时绝不能让 force 绕过硬性数据校验；后续给已确认记录补充备注或便便性状时也不应反复弹窗打扰。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 18:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆（2026-07-15，female）
+ * - 前置业务记录：基准配方奶、便便与用药记录各 1 条
+ * 测试目标：
+ * 1. 验证单次 POST 同时命中近时重复与数值离群时聚合双告警返回 409，带 ?force=true 重提返回 201 落库，且非法载荷带 ?force=true 及非法 ?force= 参数仍返回 400 零脏写。
+ * 2. 验证对已确认的离群/近时重复记录、便便与用药记录调用 PUT 仅改备注/便便颜色/药品剂量时直接 200 落库且不触发 Entry Guard。
+ * 3. 验证 PUT 修改时间撞上他条记录或修改奶量为新离群值时返回 409（且修改无冲突时间不与自身碰撞），带 ?force=true 确认后 200 更新并回读落库终态。
+ */
+func TestRecordsEntryGuardForceOverrideAndEditScoping(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	client := app.Client()
+	s := app.Scenario()
+	b := s.EnsureBaby()
+
+	// 前置造数：基准配方奶（09:00）、便便（10:00）与用药（11:00）。
+	firstFeed := s.AddFormula(90, "2026-11-23T09:00:00+08:00")
+	poopCare := s.AddDiaper("poop", "soft", "yellow", "2026-11-23T10:00:00+08:00")
+	medHealth := s.AddMedicine("维生素 D3", "1粒", "2026-11-23T11:00:00+08:00")
+
+	// 1. 单次 POST 同时命中近时重复（09:05）与离群奶量（360 ml）聚合返回双告警，?force=true 放行落库，但硬校验 400 不可绕过。
+	comboPayload := records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(360),
+		RecordedAt: "2026-11-23T09:05:00+08:00",
+	}
+	comboErr := requireEntryGuard409(t, client.Post(t, babyPath(b.ID, "/records/feeding"), comboPayload))
+	if len(comboErr.Warnings) != 2 ||
+		comboErr.Warnings[0].Kind != records.EntryGuardKindNearDuplicate ||
+		comboErr.Warnings[1].Kind != records.EntryGuardKindNumericOutlier {
+		t.Fatalf("预期聚合近时重复与数值离群 2 条告警，实际 %+v", comboErr.Warnings)
+	}
+	if got := CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID); got != 1 {
+		t.Fatalf("聚合 409 拦截后 feeding_records 应仍为 1 行，实际 %d", got)
+	}
+
+	forcedFeed := DecodeStatus[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Post(t, babyPath(b.ID, "/records/feeding?force=true"), comboPayload), http.StatusCreated).Record
+	if forcedFeed.AmountML == nil || *forcedFeed.AmountML != 360 {
+		t.Fatalf("force=true 放行落库结果异常：%+v", forcedFeed)
+	}
+
+	// 硬校验不可被 force=true 绕过，非法 force 参数一律 400。
+	client.Post(t, babyPath(b.ID, "/records/feeding?force=true"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(0),
+		RecordedAt: "2026-11-23T12:00:00+08:00",
+	}).RequireError(t, http.StatusBadRequest, "配方奶奶量")
+	client.Post(t, babyPath(b.ID, "/records/feeding?force=true"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(90),
+		RecordedAt: "2026-11-23T19:00:00+08:00",
+	}).RequireError(t, http.StatusBadRequest, "不能晚于当前时间")
+	for _, badForce := range []string{"?force=", "?force=yes"} {
+		client.Post(t, babyPath(b.ID, "/records/feeding"+badForce), records.FeedingInput{
+			Subtype:    records.FeedingSubtypeFormula,
+			AmountML:   ptr(90),
+			RecordedAt: "2026-11-23T12:00:00+08:00",
+		}).RequireError(t, http.StatusBadRequest, "force 参数无效")
+	}
+	if got := CountRows[records.FeedingRecord](t, app, "baby_id = ?", b.ID); got != 2 {
+		t.Fatalf("400 拒绝后 feeding_records 应仍为 2 行，实际 %d", got)
+	}
+
+	// 2. 编辑已确认的离群近时重复喂养、便便与用药记录，仅修改备注/便便颜色/剂量时直接 200 不重弹。
+	updatedFeed := DecodeOK[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/feeding/%d", forcedFeed.ID)), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(360),
+		RecordedAt: forcedFeed.RecordedAt,
+		Note:       "拍嗝顺利",
+	})).Record
+	if updatedFeed.Note != "拍嗝顺利" {
+		t.Fatalf("仅改备注更新失败：%+v", updatedFeed)
+	}
+	updatedCare := DecodeOK[struct {
+		Record records.CareRecord `json:"record"`
+	}](t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/care/%d", poopCare.ID)), records.CareInput{
+		Subtype:          records.CareSubtypeDiaper,
+		DiaperKind:       ptr("poop"),
+		StoolConsistency: ptr("formed"),
+		StoolColor:       ptr("brown"),
+		RecordedAt:       poopCare.RecordedAt,
+		Note:             "性状正常",
+	})).Record
+	if updatedCare.StoolColor == nil || *updatedCare.StoolColor != "brown" || updatedCare.Note != "性状正常" {
+		t.Fatalf("仅改便便观察更新返回异常：%+v", updatedCare)
+	}
+	careList := DecodeOK[records.ListResult[records.CareRecord, records.CareDailySummary]](t, client.Get(t, babyPath(b.ID, "/records/care?range=today&tz=Asia/Shanghai")))
+	if len(careList.Items) != 1 || careList.Items[0].StoolColor == nil || *careList.Items[0].StoolColor != "brown" || careList.Items[0].Note != "性状正常" {
+		t.Fatalf("便便观察更新回读终态异常：%+v", careList.Items)
+	}
+
+	updatedMed := DecodeOK[struct {
+		Record records.HealthRecord `json:"record"`
+	}](t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/health/%d", medHealth.ID)), records.HealthInput{
+		Subtype:        records.HealthSubtypeMedicine,
+		MedicineName:   ptr("维生素 d3"),
+		MedicineDosage: ptr("2粒"),
+		RecordedAt:     medHealth.RecordedAt,
+		Note:           "餐后服用",
+	})).Record
+	if updatedMed.MedicineDosage == nil || *updatedMed.MedicineDosage != "2粒" || updatedMed.Note != "餐后服用" {
+		t.Fatalf("仅改药品剂量更新返回异常：%+v", updatedMed)
+	}
+	healthList := DecodeOK[records.ListResult[records.HealthRecord, records.HealthDailySummary]](t, client.Get(t, babyPath(b.ID, "/records/health?subtype=medicine&range=today&tz=Asia/Shanghai")))
+	if len(healthList.Items) != 1 || healthList.Items[0].MedicineDosage == nil || *healthList.Items[0].MedicineDosage != "2粒" || healthList.Items[0].Note != "餐后服用" {
+		t.Fatalf("用药剂量更新回读终态异常：%+v", healthList.Items)
+	}
+
+	// 3. 修改非冲突时间排除自身直接 200；改时间撞上他条记录或改奶量为新离群值触发 409，?force=true 后 200 落库回读。
+	DecodeOK[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/feeding/%d", forcedFeed.ID)), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(360),
+		RecordedAt: "2026-11-23T12:00:00+08:00",
+		Note:       "改到无冲突时刻",
+	}))
+
+	// 改时间回到 09:02 撞上 firstFeed（09:00）触发近时重复 409。
+	collideEdit := records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(360),
+		RecordedAt: "2026-11-23T09:02:00+08:00",
+		Note:       "确认改回",
+	}
+	collideErr := requireEntryGuard409(t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/feeding/%d", forcedFeed.ID)), collideEdit))
+	if collideErr.Warnings[0].Kind != records.EntryGuardKindNearDuplicate ||
+		len(collideErr.Warnings[0].Matches) == 0 ||
+		collideErr.Warnings[0].Matches[0].ID != firstFeed.ID {
+		t.Fatalf("编辑碰撞预期命中首条记录 ID=%d，实际 %+v", firstFeed.ID, collideErr.Warnings)
+	}
+	// 修改奶量为 420 ml 触发离群 409。
+	requireEntryGuard409(t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/feeding/%d", forcedFeed.ID)), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(420),
+		RecordedAt: "2026-11-23T12:00:00+08:00",
+	}))
+	// 带 ?force=true 完成改回并经 GET 列表回读核验终态。
+	DecodeOK[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Put(t, babyPath(b.ID, fmt.Sprintf("/records/feeding/%d?force=true", forcedFeed.ID)), collideEdit))
+	list := DecodeOK[records.ListResult[records.FeedingRecord, records.FeedingDailySummary]](t, client.Get(t, babyPath(b.ID, "/records/feeding?range=today&tz=Asia/Shanghai")))
+	if list.Total != 2 || len(list.Items) != 2 || list.Items[0].Note != "确认改回" {
+		t.Fatalf("编辑 force=true 落库回读异常：%+v", list.Items)
+	}
+}
+
+/*
+ * Spec: daily-records / Entry Guard soft-confirmation override, edit dirty-field scoping, and atomic batch evaluation / Evaluate batch create atomically across persisted records and intra-batch items
+ * 测试场景：验证批量补录（POST /records/batch）的局部冲突整批回滚、批内互检与离群聚合、?force=true 原子落库及多宝宝严格隔离。
+ * 业务背景：批量补录常同时写入喂养与护理多条记录，只要其中任一条与库中已有数据或同批次另一条构成疑似重复或离群，必须整批暂停落库避免半截脏写，同时兄弟宝宝数据绝不互相误报。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 18:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：同一用户下的大宝与二宝
+ * - 前置业务记录：大宝 09:00 的配方奶基准记录
+ * 测试目标：
+ * 1. 验证批量补录中「干净嘘嘘 + 与库中记录重复的配方奶」整批返回 409 且 feeding_records / care_records 零新增。
+ * 2. 验证批量补录包含「批内两条 ±15 分钟配方奶 + 离群奶量」返回 409 聚合 intra_batch=true 重复与离群告警且零新增，带 ?force=true 整批原子落库 201 并可回读。
+ * 3. 验证二宝在相同 09:00 时刻提交同类型配方奶直接返回 201，确认 Entry Guard 严格按 babyId 隔离。
+ */
+func TestRecordsEntryGuardBatchAtomicityAndBabyIsolation(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	client := app.Client()
+	s := app.Scenario()
+	baby1 := s.EnsureBaby(BabyParams{Nickname: "大宝"})
+	baby2 := s.EnsureBaby(BabyParams{Nickname: "二宝"})
+	s1 := s.ForBaby(baby1.ID)
+
+	// 前置造数：大宝 09:00 配方奶。
+	s1.AddFormula(90, "2026-11-23T09:00:00+08:00")
+
+	// 1. 批量提交「干净嘘嘘 + 09:05 冲突配方奶」整批回滚返回 409，双表零新增。
+	partialBatch := records.BatchCreateInput{
+		Feedings: []records.FeedingInput{{
+			Subtype:    records.FeedingSubtypeFormula,
+			AmountML:   ptr(90),
+			RecordedAt: "2026-11-23T09:05:00+08:00",
+		}},
+		Cares: []records.CareInput{{
+			Subtype:    records.CareSubtypeDiaper,
+			DiaperKind: ptr("pee"),
+			RecordedAt: "2026-11-23T09:05:00+08:00",
+		}},
+	}
+	partialErr := requireEntryGuard409(t, client.Post(t, babyPath(baby1.ID, "/records/batch"), partialBatch))
+	if len(partialErr.Warnings) != 1 || partialErr.Warnings[0].Kind != records.EntryGuardKindNearDuplicate {
+		t.Fatalf("局部冲突批次预期 1 条重复告警，实际 %+v", partialErr.Warnings)
+	}
+	if CountRows[records.FeedingRecord](t, app, "baby_id = ?", baby1.ID) != 1 ||
+		CountRows[records.CareRecord](t, app, "baby_id = ?", baby1.ID) != 0 {
+		t.Fatal("批量 409 回滚后不应新增任何喂养或护理行")
+	}
+
+	// 2. 批内两条近时配方奶（含一条 360 ml 离群）触发 intra_batch=true 重复 + 数值离群聚合 409；?force=true 后原子落库。
+	intraBatch := records.BatchCreateInput{
+		Feedings: []records.FeedingInput{
+			{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(90), RecordedAt: "2026-11-23T14:00:00+08:00"},
+			{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(360), RecordedAt: "2026-11-23T14:05:00+08:00"},
+		},
+		Cares: []records.CareInput{
+			{Subtype: records.CareSubtypeDiaper, DiaperKind: ptr("pee"), RecordedAt: "2026-11-23T14:00:00+08:00"},
+		},
+	}
+	intraErr := requireEntryGuard409(t, client.Post(t, babyPath(baby1.ID, "/records/batch"), intraBatch))
+	hasIntraDup := false
+	hasOutlier := false
+	for _, w := range intraErr.Warnings {
+		if w.Kind == records.EntryGuardKindNearDuplicate && len(w.Matches) > 0 && w.Matches[0].IntraBatch {
+			hasIntraDup = true
+		}
+		if w.Kind == records.EntryGuardKindNumericOutlier && w.Metric == records.EntryGuardMetricAmountML {
+			hasOutlier = true
+		}
+	}
+	if !hasIntraDup || !hasOutlier {
+		t.Fatalf("批内互检预期同时命中 intra_batch 重复与离群告警，实际 %+v", intraErr.Warnings)
+	}
+	if CountRows[records.FeedingRecord](t, app, "baby_id = ?", baby1.ID) != 1 ||
+		CountRows[records.CareRecord](t, app, "baby_id = ?", baby1.ID) != 0 {
+		t.Fatal("批内冲突 409 回滚后不应新增任何行")
+	}
+
+	batchSaved := DecodeStatus[records.BatchCreateResult](t, client.Post(t, babyPath(baby1.ID, "/records/batch?force=true"), intraBatch), http.StatusCreated)
+	if len(batchSaved.Feedings) != 2 || len(batchSaved.Cares) != 1 {
+		t.Fatalf("批量 force=true 返回条数异常：%+v", batchSaved)
+	}
+	if CountRows[records.FeedingRecord](t, app, "baby_id = ?", baby1.ID) != 3 ||
+		CountRows[records.CareRecord](t, app, "baby_id = ?", baby1.ID) != 1 {
+		t.Fatal("批量 force=true 原子落库后 SQLite 行数不符预期")
+	}
+
+	// 3. 同账号二宝在 09:00 同一时刻记配方奶直接返回 201，验证多宝宝 Entry Guard 严格隔离。
+	baby2Feed := s.ForBaby(baby2.ID).AddFormula(90, "2026-11-23T09:00:00+08:00")
+	if baby2Feed.ID == 0 || CountRows[records.FeedingRecord](t, app, "baby_id = ?", baby2.ID) != 1 {
+		t.Fatalf("二宝同时间记录不应受大宝记录误报拦截，实际 %+v", baby2Feed)
 	}
 }
 

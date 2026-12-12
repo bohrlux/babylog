@@ -52,17 +52,29 @@ export type CategoryBuildResult =
       readonly toastDescription?: string;
     };
 
-/** 合并智能默认值与冷启动兜底，解析喂养表单的高频奶量、辅食与亲喂侧别建议。 */
-export function resolveFeedingPresets(defaults?: SmartDefaults): {
+/** 合并智能默认值与冷启动兜底，解析喂养表单的高频奶量、辅食与亲喂侧别建议（实时新建优先消费当前时段奶量，往日补录回退通用高频奶量）。 */
+export function resolveFeedingPresets(
+  defaults?: SmartDefaults,
+  allowLivePredictions = true,
+): {
   frequentMilk: readonly number[];
   solidPresets: readonly SolidFoodPreset[];
   lastBreastSide: BreastSide | null;
   suggestedBreastSide: BreastSide;
 } {
+  const frequentMilk =
+    allowLivePredictions &&
+    defaults?.feeding.time_slot_frequent_milk_ml &&
+    defaults.feeding.time_slot_frequent_milk_ml.length > 0
+      ? defaults.feeding.time_slot_frequent_milk_ml
+      : (defaults?.feeding.frequent_milk_ml ?? MILK_FREQUENT_FALLBACKS);
+  const rankedSolids =
+    defaults?.feeding.ranked_solids && defaults.feeding.ranked_solids.length > 0
+      ? defaults.feeding.ranked_solids
+      : defaults?.feeding.recent_solids;
   return {
-    frequentMilk: defaults?.feeding.frequent_milk_ml ?? MILK_FREQUENT_FALLBACKS,
-    solidPresets:
-      defaults && defaults.feeding.recent_solids.length > 0 ? defaults.feeding.recent_solids : SOLID_FOOD_FALLBACKS,
+    frequentMilk,
+    solidPresets: rankedSolids && rankedSolids.length > 0 ? rankedSolids : SOLID_FOOD_FALLBACKS,
     lastBreastSide: defaults?.feeding.last_breast_side ?? null,
     suggestedBreastSide: defaults?.feeding.suggested_breast_side ?? 'left',
   };

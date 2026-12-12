@@ -72,7 +72,7 @@ func registerReminderRoutes(group *gin.RouterGroup, store *reminders.Store, logg
 			return
 		}
 		outcome, err := store.Handle(c.Request.Context(), babyID, id, in, func(ctx context.Context, tx *gorm.DB, babyID int64, in reminders.HandleInput, now time.Time) (int64, error) {
-			record, err := records.NewStore(tx).WithClock(func() time.Time { return now }).CreateHealth(ctx, babyID, records.HealthInput{Subtype: records.HealthSubtypeMedicine, RecordedAt: in.ActualAt, MedicineName: &in.MedicineName, MedicineDosage: &in.MedicineDosage})
+			record, err := records.NewStore(tx).WithClock(func() time.Time { return now }).CreateHealth(ctx, babyID, records.HealthInput{Subtype: records.HealthSubtypeMedicine, RecordedAt: in.ActualAt, MedicineName: &in.MedicineName, MedicineDosage: &in.MedicineDosage}, records.WriteOptions{Force: true})
 			if err != nil {
 				return 0, err
 			}

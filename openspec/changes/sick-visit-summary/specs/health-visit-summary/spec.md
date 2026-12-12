@@ -4,7 +4,7 @@
 
 Provides a focused clinical visit summary aggregating recent fever trends, medicine dosing elapsed time, 3-day feeding/excretion counts, and latest body weight scoped strictly to a single Baby Profile.
 
-## Requirements
+## ADDED Requirements
 
 ### Requirement: Authenticated access and parameter validation for visit summary
 The system MUST require an active User session (`must_change_password: false`) and accessible `:babyId` for `GET /api/babies/:babyId/health/visit-summary`, allow all caregiver roles (`owner`, `manager`, `recorder`, `viewer`) read-only access, validate `tz=<IANA>` and `hours` (`24`, `48`, `72`, `168`; default `72`), and return HTTP 400 on invalid parameters or HTTP 404 on unknown/foreign babies.

@@ -29,6 +29,7 @@ DEV_CHANGELOG_FILE=""
 MAIN_PKG_FILE=""
 MAIN_CHANGELOG_FILE=""
 NOTES_FILE=""
+PREP_PR_BODY_FILE=""
 
 usage() {
   cat <<'EOF'
@@ -71,11 +72,15 @@ restore_original_branch() {
 }
 
 cleanup() {
+  trap - EXIT HUP INT TERM
   restore_original_branch
-  rm -f "${DEV_PKG_FILE:-}" "${DEV_CHANGELOG_FILE:-}" "${MAIN_PKG_FILE:-}" "${MAIN_CHANGELOG_FILE:-}" "${NOTES_FILE:-}"
+  rm -f "${DEV_PKG_FILE:-}" "${DEV_CHANGELOG_FILE:-}" "${MAIN_PKG_FILE:-}" "${MAIN_CHANGELOG_FILE:-}" "${NOTES_FILE:-}" "${PREP_PR_BODY_FILE:-}"
 }
 
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 confirm_continue() {
   if [ "$ASSUME_YES" -eq 1 ]; then
@@ -101,24 +106,32 @@ confirm_continue() {
   esac
 }
 
-# 等待刚创建或刚推送的 PR 注册 CI Check Runs，再阻塞跟踪至全部通过（超时则中止，不绕过 CI 合并）。
+# 等待刚创建或刚推送的 PR 同时注册 CI（Detect Changes）与 PR 校验（Validate PR body）双工作流，
+# 再阻塞跟踪至全部通过（超时则中止，不绕过 Rulesets 合并，避免单工作流提前结束导致竞态拒合并）。
 wait_for_pr_checks() {
   PR_NUM="$1"
-  printf '==> 等待 PR #%s 注册并完成 CI 检查...\n' "$PR_NUM"
+  printf '==> 等待 PR #%s 注册并完成 CI 与 PR 校验检查...\n' "$PR_NUM"
   ATTEMPT=0
-  CHECKS_FOUND=0
-  while [ "$ATTEMPT" -lt 20 ]; do
-    CHECK_COUNT=$(gh pr view "$PR_NUM" --json statusCheckRollup --jq '.statusCheckRollup | length' 2>/dev/null || printf '0')
-    if [ "${CHECK_COUNT:-0}" -gt 0 ]; then
-      CHECKS_FOUND=1
+  CHECKS_READY=0
+  while [ "$ATTEMPT" -lt 30 ]; do
+    READY_FLAG=$(gh pr view "$PR_NUM" --json statusCheckRollup --jq '
+      ([.statusCheckRollup[]? | .name // .context] | unique) |
+      if (index("Detect Changes") != null) and (index("Validate PR body") != null) then
+        "ready"
+      else
+        "waiting"
+      end
+    ' 2>/dev/null || printf 'waiting')
+    if [ "$READY_FLAG" = "ready" ]; then
+      CHECKS_READY=1
       break
     fi
     ATTEMPT=$((ATTEMPT + 1))
     sleep 3
   done
 
-  if [ "$CHECKS_FOUND" -eq 0 ]; then
-    die "60 秒内未检测到 PR #${PR_NUM} 的 CI Check Runs，已中止合并；待 CI 启动后可重跑脚本自动续接"
+  if [ "$CHECKS_READY" -eq 0 ]; then
+    die "90 秒内未检测到 PR #${PR_NUM} 注册完整的 CI（Detect Changes）与 PR 校验（Validate PR body）检查，已中止合并；待检查启动后可重跑脚本自动续接"
   fi
 
   gh pr checks "$PR_NUM" --watch --interval 10
@@ -372,11 +385,18 @@ if [ "$NEED_PREPARE_PR" -eq 1 ]; then
     # 推送完成后立即切回原分支并清理本地临时分支，保持当前工作区还原
     restore_original_branch
 
+    # 末尾 XXXXXX 兼容 macOS BSD mktemp 与 GNU mktemp 随机后缀替换
+    PREP_PR_BODY_FILE=$(mktemp "${TMPDIR:-/tmp}/babylog-prep-pr-body.XXXXXX")
+    set -- render-prep-pr-body --tag="$TAG" --date="$RELEASE_DATE" --out="$PREP_PR_BODY_FILE"
+    [ "$NEED_PKG_BUMP" -eq 1 ] && set -- "$@" --bump-pkg
+    [ "$NEED_CHANGELOG_CUT" -eq 1 ] && set -- "$@" --cut-changelog
+    node "$META_HELPER" "$@"
+
     PREP_PR_URL=$(gh pr create \
       --base dev \
       --head "$PREP_BRANCH" \
       --title "chore(release): prepare ${TAG}" \
-      --body "自动准备 ${TAG} 发版元数据（更新 \`package.json\` 版本号并整理 \`CHANGELOG.md\`）。")
+      --body-file "$PREP_PR_BODY_FILE")
     PREP_PR=$(gh pr view "$PREP_PR_URL" --json number --jq '.number')
     printf '==> 已创建版本准备 PR #%s: %s\n' "$PREP_PR" "$PREP_PR_URL"
   fi

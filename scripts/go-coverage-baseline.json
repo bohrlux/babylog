@@ -1,0 +1,21 @@
+{
+  "exclude": ["internal/integration", "internal/database/migrations", "internal/testutil", "internal/webui"],
+  "total": 86.6,
+  "packages": {
+    "internal/auth": 77.2,
+    "internal/baby": 88.2,
+    "internal/config": 90.6,
+    "internal/dailylog": 90.0,
+    "internal/dashboard": 95.6,
+    "internal/database": 68.6,
+    "internal/export": 87.3,
+    "internal/growth": 80.0,
+    "internal/httpapi": 82,
+    "internal/milkstash": 81.0,
+    "internal/notifications": 80.1,
+    "internal/records": 90.3,
+    "internal/reminders": 85.7,
+    "internal/timeutil": 93.5,
+    "internal/vaccines": 88.6
+  }
+}

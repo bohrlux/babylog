@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { QuickChip } from '@/components/ui/choice-controls';
 import { STOOL_COLOR_LABELS, STOOL_CONSISTENCY_LABELS, type StoolColor, type StoolConsistency } from '@/lib/records';
 import { cn } from '@/lib/utils';
@@ -11,7 +12,7 @@ interface StoolObservationPanelProps {
 }
 
 /** 便便性状与颜色可选观察面板（含「正常：软便 · 黄色」一键胶囊），供单条护理与批量补录复用。 */
-export function StoolObservationPanel({
+export const StoolObservationPanel = memo(function StoolObservationPanel({
   stoolConsistency,
   stoolColor,
   disabled = false,
@@ -75,4 +76,4 @@ export function StoolObservationPanel({
       </div>
     </div>
   );
-}
+});

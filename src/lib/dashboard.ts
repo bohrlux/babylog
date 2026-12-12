@@ -23,8 +23,9 @@ import {
   summarizeVaccineMetrics,
   type VaccineOverviewResponse,
 } from '@/lib/vaccines';
+import { useOverlayStore } from '@/stores/overlays';
 
-interface DashboardSummary {
+export interface DashboardSummary {
   date: string;
   feeding: FeedingDailySummary & {
     last_feeding_at: string | null;
@@ -602,16 +603,16 @@ function buildAdaptiveFeedingOneTap(
   defaultsReady: boolean,
 ): AdaptiveFeedingOneTap {
   const feeding = defaults?.feeding;
-  const lastMilkML = feeding?.last_milk_ml ?? FEEDING_DEFAULTS.milkML;
+  const preferredMilkML = feeding?.suggested_milk_ml ?? feeding?.last_milk_ml ?? FEEDING_DEFAULTS.milkML;
 
   if (!defaultsReady) {
     return {
       title: '再来一顿',
       hint: '加载喂养习惯…',
-      toastTitle: `已记录 · ${lastMilkML} ml 配方奶`,
+      toastTitle: `已记录 · ${preferredMilkML} ml 配方奶`,
       buildRequest: (recordedAt) => ({
         category: 'feeding',
-        payload: { subtype: 'formula', amount_ml: lastMilkML, recorded_at: recordedAt, note: '' },
+        payload: { subtype: 'formula', amount_ml: preferredMilkML, recorded_at: recordedAt, note: '' },
       }),
     };
   }
@@ -621,14 +622,14 @@ function buildAdaptiveFeedingOneTap(
     if (feeding.last_breast_mode === 'bottle') {
       return {
         title: '再来一顿',
-        hint: `${lastMilkML} ml 瓶喂母乳`,
-        toastTitle: `已记录 · ${lastMilkML} ml 瓶喂母乳`,
+        hint: `${preferredMilkML} ml 瓶喂母乳`,
+        toastTitle: `已记录 · ${preferredMilkML} ml 瓶喂母乳`,
         buildRequest: (recordedAt) => ({
           category: 'feeding',
           payload: {
             subtype: 'breast',
             feeding_mode: 'bottle',
-            amount_ml: lastMilkML,
+            amount_ml: preferredMilkML,
             recorded_at: recordedAt,
             note: '',
           },
@@ -637,7 +638,8 @@ function buildAdaptiveFeedingOneTap(
     }
 
     const side = feeding.suggested_breast_side ?? 'left';
-    const durationMin = feeding.last_breast_duration_min || FEEDING_DEFAULTS.breastMin;
+    const durationMin =
+      feeding.suggested_breast_duration_min || feeding.last_breast_duration_min || FEEDING_DEFAULTS.breastMin;
     const sideLabel = BREAST_SIDE_LABELS[side];
     return {
       title: '再来一次亲喂',
@@ -659,11 +661,11 @@ function buildAdaptiveFeedingOneTap(
 
   return {
     title: '再来一顿',
-    hint: `${lastMilkML} ml 配方奶`,
-    toastTitle: `已记录 · ${lastMilkML} ml 配方奶`,
+    hint: `${preferredMilkML} ml 配方奶`,
+    toastTitle: `已记录 · ${preferredMilkML} ml 配方奶`,
     buildRequest: (recordedAt) => ({
       category: 'feeding',
-      payload: { subtype: 'formula', amount_ml: lastMilkML, recorded_at: recordedAt, note: '' },
+      payload: { subtype: 'formula', amount_ml: preferredMilkML, recorded_at: recordedAt, note: '' },
     }),
   };
 }
@@ -743,11 +745,12 @@ export function buildDashboardOneTapPresets(
   ];
 }
 
-/** 首页今日汇总查询：每 60 秒轮询刷新，供首页看板实时展示照护概览。 */
+/** 首页今日汇总查询：每 60 秒轮询刷新，全局浮层（如批量补录）打开期间暂停后台轮询避免争抢锁与重绘。 */
 export function useDashboardSummaryQuery() {
+  const hasActiveGlobalOverlay = useOverlayStore((state) => state.active !== null);
   return useBabyQuery({
     ...dashboardSummaryQueryOptions<DashboardSummary>(),
-    refetchInterval: 60_000,
+    refetchInterval: hasActiveGlobalOverlay ? false : 60_000,
   });
 }
 

@@ -1,4 +1,5 @@
 import { CheckCircle2, ChevronDown, RotateCcw } from 'lucide-react';
+import { memo } from 'react';
 import type { BatchSessionEntry } from '@/components/batch-record/batch-codec';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -16,7 +17,7 @@ interface BatchSessionStripProps {
 }
 
 /** 本次批量补录会话进度条：折叠展示已录数量与最近时间点，展开支持单时间点一键撤销。 */
-export function BatchSessionStrip({
+export const BatchSessionStrip = memo(function BatchSessionStrip({
   entries,
   open,
   todayMaxDate,
@@ -89,4 +90,4 @@ export function BatchSessionStrip({
       </CollapsibleContent>
     </Collapsible>
   );
-}
+});

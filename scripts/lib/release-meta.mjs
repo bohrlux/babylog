@@ -1,8 +1,9 @@
 /**
  * BabyLog 发版元数据单一事实来源模块：
- * 统一提供 SemVer 2.0.0 严格校验与版本序比较、`package.json` 版本号更新，
- * 以及 `CHANGELOG.md` 章节提取与 `[Unreleased]` 精准切分，供 `scripts/release-check.sh`
- * 与 `scripts/release.sh` 共用，避免多处复制正则与解析逻辑产生漂移。
+ * 统一提供 SemVer 2.0.0 严格校验与版本序比较、`package.json` 版本号更新、
+ * `CHANGELOG.md` 章节提取与 `[Unreleased]` 精准切分，以及阶段 1 版本准备 PR 的 8 段合规正文渲染
+ * （`renderPrepPrBody` / `render-prep-pr-body`），供 `scripts/release-check.sh` 与 `scripts/release.sh` 共用，
+ * 避免多处复制正则与解析逻辑产生漂移。
  */
 
 import assert from 'node:assert/strict';
@@ -168,7 +169,94 @@ function parseFlags(argv) {
   return { flags, positional };
 }
 
-/** 运行内置自检，覆盖 SemVer 边界、版本序比较、package.json 更新与 CHANGELOG 切分。 */
+/**
+ * 生成 `scripts/release.sh` 阶段 1 版本准备 PR（`release/vX.Y.Z -> dev`）的 8 段合规正文，
+ * 与 `.github/PULL_REQUEST_TEMPLATE.md` 及 `Validate PR body` 契约严格对齐。
+ */
+export function renderPrepPrBody({ tag, version, date, bumpPkg = false, cutChangelog = false }) {
+  const parsed = parseSemver(tag || version || '');
+  if (!parsed) {
+    throw new Error(`无法渲染发版准备 PR 正文：版本号 "${tag || version || ''}" 不符合 SemVer 2.0.0 规范`);
+  }
+  const resolvedTag = parsed.tag;
+  const resolvedVersion = parsed.version;
+  const resolvedDate = String(date || '').trim() || new Date().toISOString().slice(0, 10);
+
+  /** @type {string[]} */
+  const actions = [];
+  if (bumpPkg) {
+    actions.push(`将 \`package.json\` 的 \`version\` 更新为 \`${resolvedVersion}\``);
+  }
+  if (cutChangelog) {
+    actions.push(
+      `将 \`CHANGELOG.md\` 的 \`## [Unreleased]\` 切分为 \`## [${resolvedVersion}] - ${resolvedDate}\` 并保留新的空 \`## [Unreleased]\``,
+    );
+  }
+  if (actions.length === 0) {
+    actions.push(`核对 ${resolvedTag} 发版元数据（\`package.json\` 与 \`CHANGELOG.md\`）`);
+  }
+  const summaryText = actions.join('；');
+
+  return [
+    '## 变更类型',
+    '',
+    '- [ ] 新特性（feat）',
+    '- [ ] 问题修复（fix）',
+    '- [ ] 功能优化（refactor / perf / chore / style）',
+    '- [ ] 文档变更（docs）',
+    '- [x] 构建、CI 或依赖升级（build / ci）',
+    '- [ ] 测试（test）',
+    '- [ ] 其他',
+    '',
+    '## 影响范围',
+    '',
+    '- [ ] 后端（`backend/`）',
+    `- [${bumpPkg ? 'x' : ' '}] 前端（\`src/\` / \`tests/\`）`,
+    '- [ ] 跨端契约（前后端接口、路由或数据结构联动变更）',
+    '- [ ] OpenSpec 规格（`openspec/`）',
+    '- [x] 文档 / 模板 / CI',
+    '',
+    '## 破坏性变更',
+    '',
+    '- [ ] 本 PR 包含破坏性变更（BREAKING CHANGE），已在变更目的中说明影响与迁移方式',
+    '',
+    '## 变更目的',
+    '',
+    `为 ${resolvedTag} 发版准备版本元数据：${summaryText}，使 \`dev\` 分支满足合入 \`main\` 与打标发版的前置条件。`,
+    '',
+    '## 解决方案',
+    '',
+    ...actions.map((item) => `- ${item}。`),
+    `- 由 \`scripts/release.sh\` 阶段 1 基于 \`origin/dev\` 自动生成并推送至 \`release/${resolvedTag}\`。`,
+    '',
+    '## 测试情况',
+    '',
+    `- 已执行 \`./scripts/release-check.sh --tag ${resolvedTag}\`，确认 SemVer 版本号格式、\`package.json\` 版本一致性及 \`CHANGELOG.md\` 章节提取全部通过。`,
+    '- 未改动业务源码，前后端完整测试与构建校验由本 PR 触发的 CI 流水线覆盖。',
+    '',
+    '## Changelog',
+    '',
+    '| 模块 | Changelog | Related issues |',
+    '|------|-----------|----------------|',
+    `| release | 准备 ${resolvedTag} 发版元数据（${summaryText}） | — |`,
+    '',
+    '## 提交前确认',
+    '',
+    '- [x] 一个 PR 只解决一个 Issue，不夹带无关改动',
+    '- [ ] 涉及系统对外行为、接口、认证或数据结构变更时，已同步对应 OpenSpec 变更（`openspec/changes/<change-name>`）并通过校验',
+    '- [x] 已按 `AGENTS.md` 任务分流矩阵运行本地检查（跨端改动已执行 `pnpm verify` 且全部通过）',
+    '- [ ] （可选）已在本地完成 AI 委托语义自检（`open-code-review-delegate`）',
+    '- [x] 代码注释只写当前静态约束；变更历史在 commit message，修复叙述在 PR 正文，均不混入注释',
+    '- [x] 未提交本地数据库（`data/`、`*.sqlite`）、密码文件、`.env`、临时验证工件或无关文件',
+    '- [x] 已完整填写 Changelog 表格，并按需关联相关 Issue（面向用户/运维的变更同步记入根目录 `CHANGELOG.md` 的 `## [Unreleased]`）',
+    '- [x] PR 标题与 commit message 符合 [Conventional Commits（约定式提交）](https://www.conventionalcommits.org/zh-hans/v1.0.0/)规范',
+    '- [ ] 如包含 AI 生成的较大改动，相关 commit 已添加 `Assisted-by: <智能体>` 标记（不以 `Co-authored-by:` 替代）',
+    '- [x] 目标分支正确：日常开发提交到 `dev`（`main` 仅接受发版合并）',
+    '',
+  ].join('\n');
+}
+
+/** 运行内置自检，覆盖 SemVer 边界、版本序比较、package.json 更新、CHANGELOG 切分与版本准备 PR 正文渲染。 */
 function runSelfTest() {
   assert.equal(parseSemver('0.1.0')?.tag, 'v0.1.0');
   assert.equal(parseSemver('v1.2.3-rc.1', { requireV: true })?.isPrerelease, true);
@@ -204,6 +292,17 @@ function runSelfTest() {
   assert.ok(cutSecond.includes('### Added\n\n\n- 保留历史排版'), '切分 CHANGELOG 不应改写历史章节内的多空行');
   assert.equal(extractChangelogSection(cutSecond, '0.2.0'), '### Fixed\n- 修复问题');
   assert.equal(extractChangelogSection(cutSecond, '0.1.0'), '### Added\n\n\n- 保留历史排版');
+
+  const prepBody = renderPrepPrBody({
+    tag: 'v0.3.0',
+    date: '2026-12-11',
+    bumpPkg: true,
+    cutChangelog: true,
+  });
+  assert.ok(prepBody.includes('## 变更类型'));
+  assert.ok(prepBody.includes('## 提交前确认'));
+  assert.ok(prepBody.includes('| release | 准备 v0.3.0 发版元数据'));
+  assert.throws(() => renderPrepPrBody({ tag: 'invalid-ver' }), /SemVer 2\.0\.0/);
 
   console.log('release-meta: self-test ok');
 }
@@ -348,6 +447,22 @@ function main(argv) {
       const dateStr = typeof flags.date === 'string' && flags.date ? flags.date : new Date().toISOString().slice(0, 10);
       const clRaw = fs.readFileSync(clPath, 'utf8');
       fs.writeFileSync(clPath, cutUnreleasedChangelog(clRaw, parsed.version, dateStr), 'utf8');
+    }
+    return;
+  }
+
+  if (command === 'render-prep-pr-body') {
+    const body = renderPrepPrBody({
+      tag: typeof flags.tag === 'string' ? flags.tag : undefined,
+      version: typeof flags.version === 'string' ? flags.version : undefined,
+      date: typeof flags.date === 'string' ? flags.date : undefined,
+      bumpPkg: Boolean(flags['bump-pkg']),
+      cutChangelog: Boolean(flags['cut-changelog']),
+    });
+    if (typeof flags.out === 'string' && flags.out) {
+      fs.writeFileSync(flags.out, body, 'utf8');
+    } else {
+      process.stdout.write(body);
     }
     return;
   }

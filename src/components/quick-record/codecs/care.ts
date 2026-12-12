@@ -23,6 +23,7 @@ export interface CareFormState {
   stoolConsistency: StoolConsistency | '';
   stoolColor: StoolColor | '';
   careTitle: string;
+  careAutoFillReason?: string;
 }
 
 interface CareBuildContext {
@@ -33,23 +34,39 @@ interface CareBuildContext {
   readonly now?: Date;
 }
 
-/** 合并最近自定义护理标题与默认建议并去重截断至最多 6 项。 */
+/** 合并时段/周期排序后的自定义护理标题与默认建议并去重截断至最多 6 项。 */
 export function resolveCarePresets(defaults?: SmartDefaults): readonly string[] {
-  if (defaults && defaults.care.recent_other_titles.length > 0) {
-    return Array.from(new Set([...defaults.care.recent_other_titles, ...CARE_OTHER_FALLBACKS])).slice(0, 6);
+  const ranked =
+    defaults?.care.ranked_other_titles && defaults.care.ranked_other_titles.length > 0
+      ? defaults.care.ranked_other_titles
+      : defaults?.care.recent_other_titles;
+  if (ranked && ranked.length > 0) {
+    return Array.from(new Set([...ranked, ...CARE_OTHER_FALLBACKS])).slice(0, 6);
   }
   return CARE_OTHER_FALLBACKS;
 }
 
-export function createDefaultCareForm(initialSubtype?: string): CareFormState {
+/** 构建新建态护理表单（实时新建启用高置信洗澡/自定义护理预测；尿布始终默认嘘嘘且绝不自动预填大便性状或颜色）。 */
+export function createDefaultCareForm(
+  initialSubtype?: string,
+  defaults?: SmartDefaults,
+  allowLivePredictions = true,
+): CareFormState {
+  const explicitSubtype: CareSubtype | undefined =
+    initialSubtype === 'diaper' || initialSubtype === 'bath' || initialSubtype === 'other' ? initialSubtype : undefined;
   const subtype: CareSubtype =
-    initialSubtype === 'diaper' || initialSubtype === 'bath' || initialSubtype === 'other' ? initialSubtype : 'diaper';
+    explicitSubtype ?? (allowLivePredictions ? defaults?.care.suggested_subtype : undefined) ?? 'diaper';
+
+  const otherPred = allowLivePredictions ? defaults?.care.predicted_other : undefined;
+  const autoFillOther = otherPred?.confidence === 'high' ? otherPred : undefined;
+
   return {
     subtype,
     diaperKind: 'pee',
     stoolConsistency: '',
     stoolColor: '',
-    careTitle: '',
+    careTitle: autoFillOther?.title ?? '',
+    ...(autoFillOther?.reason ? { careAutoFillReason: autoFillOther.reason } : {}),
   };
 }
 

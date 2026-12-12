@@ -14,6 +14,7 @@ backend/internal/webui/dist/*
 .env.*
 .DS_Store
 .idea/
+.vitest/
 *.tsbuildinfo
 /backups/
 /.artifacts/

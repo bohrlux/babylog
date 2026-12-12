@@ -2,14 +2,20 @@ package httpapi
 
 import (
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,24 +25,42 @@ import (
 	"github.com/nt1r/babylog/backend/internal/webui"
 )
 
-const notBuiltMessage = "页面尚未构建，请先运行 pnpm build；开发时请访问 Vite 开发服务器"
+const (
+	notBuiltMessage  = "页面尚未构建，请先运行 pnpm build；开发时请访问 Vite 开发服务器"
+	minGzipBytes     = 256
+	maxDiskGzipBytes = 8 << 20
+)
+
+type precompressedAsset struct {
+	name        string
+	raw         []byte
+	gzipped     []byte
+	etagRaw     string
+	etagGzip    string
+	contentType string
+}
 
 type staticHandler struct {
 	distDir         string
 	fallbackDistDir string
 	embeddedFS      fs.FS
+	embeddedAssets  map[string]*precompressedAsset
 	logger          *slog.Logger
 }
 
 // newStaticHandler 初始化静态文件处理器：仅在未显式指定 distDir 时探测内嵌文件系统，
-// 并以打开 index.html 验证构建产物非空，防止空内嵌目录屏蔽本地 fallbackDistDir。
+// 并以打开 index.html 验证构建产物非空，同时在启动期为 embed.FS 预计算确定性 ETag 与静态文本 gzip 缓冲。
 func newStaticHandler(distDir, fallbackDistDir string, logger *slog.Logger) *staticHandler {
-	var embedded fs.FS
+	var (
+		embedded fs.FS
+		assets   map[string]*precompressedAsset
+	)
 	if distDir == "" {
 		if sub, err := webui.DistFS(); err == nil {
 			if f, openErr := sub.Open("index.html"); openErr == nil {
 				_ = f.Close()
 				embedded = sub
+				assets = preloadEmbeddedAssets(sub, logger)
 			}
 		}
 	}
@@ -44,8 +68,44 @@ func newStaticHandler(distDir, fallbackDistDir string, logger *slog.Logger) *sta
 		distDir:         distDir,
 		fallbackDistDir: fallbackDistDir,
 		embeddedFS:      embedded,
+		embeddedAssets:  assets,
 		logger:          logger,
 	}
+}
+
+// preloadEmbeddedAssets 在服务启动期遍历编译期只读 embed.FS，为每个文件预计算内容哈希 ETag 与文本类资源的 gzip 副本，
+// 解决 embed.FS 零值 ModTime 导致无法协商 304 Not Modified 的问题，并避免每次请求重复压缩。
+func preloadEmbeddedAssets(fsys fs.FS, logger *slog.Logger) map[string]*precompressedAsset {
+	assets := make(map[string]*precompressedAsset)
+	err := fs.WalkDir(fsys, ".", func(relPath string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		raw, readErr := fs.ReadFile(fsys, relPath)
+		if readErr != nil {
+			return readErr
+		}
+		sum := sha256.Sum256(raw)
+		hashHex := hex.EncodeToString(sum[:8])
+		asset := &precompressedAsset{
+			name:        path.Base(relPath),
+			raw:         raw,
+			etagRaw:     fmt.Sprintf("%q", hashHex),
+			etagGzip:    fmt.Sprintf("%q", hashHex+"-gz"),
+			contentType: resolveStaticContentType(relPath, raw),
+		}
+		if isCompressibleStaticPath(relPath) && len(raw) >= minGzipBytes {
+			if gz, ok := gzipBytes(raw); ok {
+				asset.gzipped = gz
+			}
+		}
+		assets[relPath] = asset
+		return nil
+	})
+	if err != nil && logger != nil {
+		logger.Warn("preload embedded static assets failed", "error", err)
+	}
+	return assets
 }
 
 // serve 提供静态文件托管与单页应用（SPA）回退：
@@ -138,8 +198,12 @@ func (h *staticHandler) serveFile(c *gin.Context, relPath string) (bool, error) 
 		return serveFromDiskRoot(c, h.distDir, relPath)
 	}
 
-	// 2. 生产单二进制优先使用内嵌前端产物。
+	// 2. 生产单二进制优先使用内嵌前端产物（优先命中启动期预计算的 ETag/gzip 缓存）。
 	if h.embeddedFS != nil {
+		if asset, ok := h.embeddedAssets[relPath]; ok {
+			servePrecompressedAsset(c, relPath, asset)
+			return true, nil
+		}
 		return serveFromFS(c, h.embeddedFS, relPath)
 	}
 
@@ -150,7 +214,26 @@ func (h *staticHandler) serveFile(c *gin.Context, relPath string) (bool, error) 
 	return serveFromDiskRoot(c, h.fallbackDistDir, relPath)
 }
 
-// serveFromDiskRoot 通过 os.OpenRoot 在受限根目录内打开普通文件，防止符号链接与父目录逃逸。
+// servePrecompressedAsset 响应启动期预加载的 embed.FS 静态资源：
+// 按 Accept-Encoding 协商输出预压缩 gzip 或原文，并借由不同强 ETag 支持标准 304 Not Modified。
+func servePrecompressedAsset(c *gin.Context, relPath string, asset *precompressedAsset) {
+	applyStaticHeaders(c, relPath)
+	c.Header("Content-Type", asset.contentType)
+	if asset.gzipped != nil {
+		appendVaryAcceptEncoding(c)
+		if acceptsGzip(c.Request) && c.Request.Header.Get("Range") == "" {
+			c.Header("Content-Encoding", "gzip")
+			c.Header("ETag", asset.etagGzip)
+			http.ServeContent(c.Writer, c.Request, asset.name, time.Time{}, bytes.NewReader(asset.gzipped))
+			return
+		}
+	}
+	c.Header("ETag", asset.etagRaw)
+	http.ServeContent(c.Writer, c.Request, asset.name, time.Time{}, bytes.NewReader(asset.raw))
+}
+
+// serveFromDiskRoot 通过 os.OpenRoot 在受限根目录内打开普通文件，防止符号链接与父目录逃逸；
+// 同时提供基于大小与修改时间的 ETag 协商以及静态文本资源的按需 gzip 压缩。
 func serveFromDiskRoot(c *gin.Context, dir, relPath string) (bool, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -179,16 +262,49 @@ func serveFromDiskRoot(c *gin.Context, dir, relPath string) (bool, error) {
 	}
 
 	applyStaticHeaders(c, relPath)
+	baseTag := fmt.Sprintf("%x-%x", info.Size(), info.ModTime().UnixNano())
+	compressible := isCompressibleStaticPath(relPath) && info.Size() >= minGzipBytes && info.Size() <= maxDiskGzipBytes
+	if compressible {
+		appendVaryAcceptEncoding(c)
+	}
+
+	if compressible && acceptsGzip(c.Request) && c.Request.Header.Get("Range") == "" {
+		gzETag := fmt.Sprintf("%q", baseTag+"-gz")
+		// 仅当客户端此前已收到本文件同版本 gzip 响应时才会携带匹配的 gzETag，可直接协商 304 免去读盘与重压缩。
+		if ifNoneMatchMatches(c.Request.Header.Get("If-None-Match"), gzETag) {
+			c.Header("Content-Encoding", "gzip")
+			c.Header("ETag", gzETag)
+			http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), bytes.NewReader(nil))
+			return true, nil
+		}
+		raw, readErr := io.ReadAll(file)
+		if readErr != nil {
+			return false, readErr
+		}
+		c.Header("Content-Type", resolveStaticContentType(relPath, raw))
+		if gz, ok := gzipBytes(raw); ok {
+			c.Header("Content-Encoding", "gzip")
+			c.Header("ETag", gzETag)
+			http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), bytes.NewReader(gz))
+			return true, nil
+		}
+		c.Header("ETag", fmt.Sprintf("%q", baseTag))
+		http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), bytes.NewReader(raw))
+		return true, nil
+	}
+
+	c.Header("ETag", fmt.Sprintf("%q", baseTag))
 	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
 	return true, nil
 }
 
-// applyStaticHeaders 为 PWA 关键资源补充显式 MIME 与缓存策略：
+// applyStaticHeaders 为静态资源与 PWA 关键文件补充显式 MIME 与缓存策略：
 // 1. .webmanifest 显式声明 application/manifest+json，防止精简系统缺少扩展名映射；
-// 2. index.html、sw.js 与 manifest.webmanifest 使用 no-cache，确保发版后立即发现更新；
-// 3. Vite 生成的带内容哈希 /assets/* 文件启用长期不可变缓存，加快主屏幕二次启动。
+// 2. index.html、sw.js 与 manifest.webmanifest 使用 no-cache，确保发版后立即发现更新（配合 ETag 命中 304）；
+// 3. Vite 生成的带内容哈希 /assets/* 文件启用长期不可变缓存；
+// 4. 其余根目录图标等静态资源配置 1 天公开缓存，避免无 SW 的局域网 HTTP 重复全量拉取。
 func applyStaticHeaders(c *gin.Context, relPath string) {
-	if strings.HasSuffix(relPath, ".webmanifest") {
+	if isWebManifestPath(relPath) {
 		c.Header("Content-Type", "application/manifest+json; charset=utf-8")
 		c.Header("Cache-Control", "no-cache")
 		return
@@ -199,7 +315,116 @@ func applyStaticHeaders(c *gin.Context, relPath string) {
 	}
 	if strings.HasPrefix(relPath, "assets/") {
 		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+		return
 	}
+	c.Header("Cache-Control", "public, max-age=86400")
+}
+
+func isWebManifestPath(relPath string) bool {
+	return strings.HasSuffix(strings.ToLower(relPath), ".webmanifest")
+}
+
+// isCompressibleStaticPath 判断静态文件路径是否属于适合 gzip 压缩的文本/矢量产物（排除已压缩的 png/woff2 等二进制）。
+func isCompressibleStaticPath(relPath string) bool {
+	switch strings.ToLower(path.Ext(relPath)) {
+	case ".js", ".mjs", ".css", ".html", ".svg", ".json", ".webmanifest", ".txt", ".xml":
+		return true
+	default:
+		return false
+	}
+}
+
+// resolveStaticContentType 在输出 gzip 字节流前基于原始扩展名或未压缩内容确定 Content-Type，
+// 避免 http.ServeContent 将 gzip 魔数误嗅探为 application/x-gzip。
+func resolveStaticContentType(relPath string, raw []byte) string {
+	if isWebManifestPath(relPath) {
+		return "application/manifest+json; charset=utf-8"
+	}
+	if ct := mime.TypeByExtension(path.Ext(relPath)); ct != "" {
+		return ct
+	}
+	return http.DetectContentType(raw)
+}
+
+// ifNoneMatchMatches 按弱比较语义检查 If-None-Match 列表是否包含目标强 ETag 或通配符 "*"。
+func ifNoneMatchMatches(header, targetETag string) bool {
+	if header == "" {
+		return false
+	}
+	for _, token := range strings.Split(header, ",") {
+		candidate := strings.TrimSpace(token)
+		if candidate == "*" || candidate == targetETag {
+			return true
+		}
+		if strings.HasPrefix(candidate, "W/") && candidate[2:] == targetETag {
+			return true
+		}
+	}
+	return false
+}
+
+// gzipBytes 使用标准库 compress/gzip 压缩静态字节，仅在压缩后确实比原文更小时返回 true。
+func gzipBytes(raw []byte) ([]byte, bool) {
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	if _, err := zw.Write(raw); err != nil {
+		return nil, false
+	}
+	if err := zw.Close(); err != nil {
+		return nil, false
+	}
+	if buf.Len() >= len(raw) {
+		return nil, false
+	}
+	return buf.Bytes(), true
+}
+
+// acceptsGzip 按 RFC 9110 解析 Accept-Encoding 列表，仅当显式接受 gzip 且权重 q > 0 时返回 true。
+func acceptsGzip(r *http.Request) bool {
+	header := r.Header.Get("Accept-Encoding")
+	if header == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		encoding, params, hasParams := strings.Cut(part, ";")
+		if !strings.EqualFold(strings.TrimSpace(encoding), "gzip") {
+			continue
+		}
+		if !hasParams {
+			return true
+		}
+		qVal := 1.0
+		for _, param := range strings.Split(params, ";") {
+			k, v, ok := strings.Cut(strings.TrimSpace(param), "=")
+			if ok && strings.EqualFold(strings.TrimSpace(k), "q") {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+					qVal = parsed
+				}
+			}
+		}
+		if qVal > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func appendVaryAcceptEncoding(c *gin.Context) {
+	existing := c.Writer.Header().Get("Vary")
+	if existing == "" {
+		c.Header("Vary", "Accept-Encoding")
+		return
+	}
+	for _, token := range strings.Split(existing, ",") {
+		if strings.EqualFold(strings.TrimSpace(token), "Accept-Encoding") {
+			return
+		}
+	}
+	c.Header("Vary", existing+", Accept-Encoding")
 }
 
 // isNotFoundOrEscaped 判断错误是否属于资源缺失、无效路径或 os.Root 拦截的路径/符号链接逃逸。
@@ -210,7 +435,7 @@ func isNotFoundOrEscaped(err error) bool {
 	return strings.Contains(err.Error(), "escapes from parent")
 }
 
-// serveFromFS 从抽象只读文件系统（如生产单二进制内嵌的 embed.FS）读取并响应静态文件。
+// serveFromFS 从抽象只读文件系统（如测试或未命中预加载缓存时的 fs.FS）读取并响应静态文件。
 func serveFromFS(c *gin.Context, fsys fs.FS, relPath string) (bool, error) {
 	file, err := fsys.Open(relPath)
 	if err != nil {

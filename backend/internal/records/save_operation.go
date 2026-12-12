@@ -104,7 +104,7 @@ func operationPayload(in SaveOperationInput) (any, error) {
 }
 
 // SaveOperation 把创建与回执包在同一事务内；已有标识先检查摘要，再读取回执，不再次执行创建。
-func (s *Store) SaveOperation(ctx context.Context, userID, babyID int64, id string, in SaveOperationInput) (*SaveOperationResult, error) {
+func (s *Store) SaveOperation(ctx context.Context, userID, babyID int64, id string, in SaveOperationInput, opts ...WriteOptions) (*SaveOperationResult, error) {
 	if err := s.validateOperation(userID, babyID, id); err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func (s *Store) SaveOperation(ctx context.Context, userID, babyID int64, id stri
 			return err
 		}
 		target := &Store{db: tx, now: s.now}
-		result, refs, err := target.createOperationRecords(ctx, babyID, payload)
+		result, refs, err := target.createOperationRecords(ctx, babyID, payload, opts...)
 		if err != nil {
 			return err
 		}
@@ -155,40 +155,40 @@ func (s *Store) SaveOperation(ctx context.Context, userID, babyID int64, id stri
 	return out, err
 }
 
-func (s *Store) createOperationRecords(ctx context.Context, babyID int64, payload any) (any, []operationRef, error) {
+func (s *Store) createOperationRecords(ctx context.Context, babyID int64, payload any, opts ...WriteOptions) (any, []operationRef, error) {
 	var result any
 	var refs []operationRef
 	switch in := payload.(type) {
 	case *FeedingInput:
-		r, err := s.CreateFeeding(ctx, babyID, *in)
+		r, err := s.CreateFeeding(ctx, babyID, *in, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
 		result = map[string]any{"record": r}
 		refs = append(refs, operationRef{"feeding", r.ID})
 	case *SleepInput:
-		r, err := s.CreateSleep(ctx, babyID, *in)
+		r, err := s.CreateSleep(ctx, babyID, *in, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
 		result = map[string]any{"record": r}
 		refs = append(refs, operationRef{"sleep", r.ID})
 	case *CareInput:
-		r, err := s.CreateCare(ctx, babyID, *in)
+		r, err := s.CreateCare(ctx, babyID, *in, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
 		result = map[string]any{"record": r}
 		refs = append(refs, operationRef{"care", r.ID})
 	case *HealthInput:
-		r, err := s.CreateHealth(ctx, babyID, *in)
+		r, err := s.CreateHealth(ctx, babyID, *in, opts...)
 		if err != nil {
 			return nil, nil, err
 		}
 		result = map[string]any{"record": r}
 		refs = append(refs, operationRef{"health", r.ID})
 	case *BatchCreateInput:
-		r, err := s.BatchCreate(ctx, babyID, *in)
+		r, err := s.BatchCreate(ctx, babyID, *in, opts...)
 		if err != nil {
 			return nil, nil, err
 		}

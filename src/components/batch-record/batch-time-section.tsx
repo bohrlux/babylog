@@ -1,4 +1,5 @@
 import { AlertTriangle, CalendarClock, ChevronLeft, ChevronRight } from 'lucide-react';
+import { memo } from 'react';
 import { type RelativeTimeChip, shiftBatchDateStr } from '@/components/batch-record/batch-codec';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
 import { Alert } from '@/components/ui/alert';
@@ -21,7 +22,7 @@ interface BatchTimeSectionProps {
 }
 
 /** 批量补录统一日期时间区块：常驻展开，含昨日/今日与前后翻日、连续补录快捷跳时胶囊及重复时间提醒。 */
-export function BatchTimeSection({
+export const BatchTimeSection = memo(function BatchTimeSection({
   dateStr,
   timeStr,
   todayMaxDate,
@@ -89,6 +90,7 @@ export function BatchTimeSection({
         timeId="batch-record-time"
         dateValue={dateStr}
         timeValue={timeStr}
+        timeDefaultScrollTime={lastSubmittedTimeStr ?? undefined}
         maxDate={todayMaxDate}
         dateAriaLabel="补录日期"
         timeAriaLabel="补录时间"
@@ -127,4 +129,4 @@ export function BatchTimeSection({
       ) : null}
     </section>
   );
-}
+});

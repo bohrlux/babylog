@@ -25,8 +25,10 @@ import {
   formatLocalDateKey,
   formatShortCnDate,
   parseLocalDateKey,
+  parseLocalTimeKey,
   splitLocalDateTime,
 } from '@/lib/time';
+import type { ContextualDateTimeAnchor } from '@/stores/overlays';
 
 const RELATIVE_HOUR_OFFSETS = [-3, -2, 2, 3] as const;
 
@@ -86,9 +88,29 @@ function resolveDiaperKind(hasPee: boolean, hasPoop: boolean): DiaperKind | null
   return null;
 }
 
-/** 构造首次打开批量补录抽屉时的空白草稿（五类项均默认跳过，仅初始化当前本地日期与时间）。 */
-export function createInitialBatchDraft(now: Date = new Date()): BatchRecordDraft {
-  const { date, time } = splitLocalDateTime(now);
+/** 构造首次打开批量补录抽屉时的空白草稿（五类项均默认跳过；支持承接快捷录入传入的合法历史日期时间）。 */
+export function createInitialBatchDraft(
+  now: Date = new Date(),
+  initialDateTime?: ContextualDateTimeAnchor | null,
+): BatchRecordDraft {
+  const nowParts = splitLocalDateTime(now);
+  let date = nowParts.date;
+  let time = nowParts.time;
+
+  if (initialDateTime) {
+    const validDate = parseLocalDateKey(initialDateTime.dateStr);
+    const validTime = parseLocalTimeKey(initialDateTime.timeStr);
+    if (validDate && initialDateTime.dateStr <= nowParts.date) {
+      date = initialDateTime.dateStr;
+      if (validTime) {
+        const candidateIso = combineLocalDateTimeToISO(date, initialDateTime.timeStr);
+        if (candidateIso && new Date(candidateIso).getTime() <= now.getTime()) {
+          time = initialDateTime.timeStr;
+        }
+      }
+    }
+  }
+
   return {
     dateStr: date,
     timeStr: time,
@@ -177,8 +199,13 @@ export function resolveSessionSuggestedBreastSide(
   return lastSessionSide === 'left' ? 'right' : 'left';
 }
 
-/** 根据草稿生成底部实时预览摘要，直观展示本次提交将落库的记录条数与明细。 */
-export function buildBatchPreview(draft: BatchRecordDraft): { count: number; parts: string[] } {
+type BatchPreviewFields = Pick<
+  BatchRecordDraft,
+  'directBreastSide' | 'directBreastMinText' | 'bottleBreastMLText' | 'formulaMLText' | 'hasPee' | 'hasPoop'
+>;
+
+/** 根据草稿中影响记录条数的 6 个核心字段生成底部实时预览摘要，直观展示本次提交将落库的记录条数与明细。 */
+export function buildBatchPreview(draft: BatchPreviewFields): { count: number; parts: string[] } {
   const parts: string[] = [];
 
   if (draft.directBreastSide) {

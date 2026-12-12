@@ -1,5 +1,5 @@
 import { CalendarCheck2, CheckCheck } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
 import { EntityDrawer } from '@/components/entity-drawer';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -33,7 +33,7 @@ interface VaccineBatchDrawerProps {
 }
 
 /** 同月龄批量操作抽屉：支持多剂合并预约或历史已接种快速补录。 */
-export function VaccineBatchDrawer({
+export const VaccineBatchDrawer = memo(function VaccineBatchDrawer({
   open,
   intent,
   allDoses,
@@ -51,7 +51,9 @@ export function VaccineBatchDrawer({
 
   // 通过单一快照 ref 读取最新常去/常用门诊、剂次与今天日期，避免抽屉打开期间后台刷新冲掉未保存表单。
   const latestRef = useRef({ allDoses, today, defaultClinicName, recentClinics });
-  latestRef.current = { allDoses, today, defaultClinicName, recentClinics };
+  useLayoutEffect(() => {
+    latestRef.current = { allDoses, today, defaultClinicName, recentClinics };
+  });
 
   useEffect(() => {
     if (!open || !intent) return;
@@ -60,12 +62,23 @@ export function VaccineBatchDrawer({
     setErrorMsg(null);
   }, [open, intent]);
 
-  function patchDraft(patch: Partial<BatchDoseDraft>) {
+  const patchDraft = useCallback((patch: Partial<BatchDoseDraft>) => {
     setDraft((prev) => ({ ...prev, ...patch }));
-  }
+  }, []);
+
+  const handleDateChange = useCallback((date: string) => patchDraft({ date }), [patchDraft]);
+  const handleTimeChange = useCallback((time: string) => patchDraft({ time }), [patchDraft]);
+  const handlePinChange = useCallback((pinAsDefault: boolean) => patchDraft({ pinAsDefault }), [patchDraft]);
+  const handleClinicChange = useCallback((nextValue: string) => {
+    setDraft((prev) => applyBatchClinicChange(prev, nextValue, latestRef.current.defaultClinicName));
+  }, []);
 
   const active = renderedIntent;
-  const targetDoses = active ? allDoses.filter((d) => active.doseIds.includes(d.id)) : [];
+  const targetDoses = useMemo(() => {
+    if (!active) return [];
+    const doseIdSet = new Set(active.doseIds);
+    return allDoses.filter((d) => doseIdSet.has(d.id));
+  }, [active, allDoses]);
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen && batchMutation.isPending) return;
@@ -156,8 +169,9 @@ export function VaccineBatchDrawer({
                 timeClearable
                 dateValue={draft.date}
                 timeValue={draft.time}
-                onDateChange={(date) => patchDraft({ date })}
-                onTimeChange={(time) => patchDraft({ time })}
+                timeDefaultScrollTime="09:00"
+                onDateChange={handleDateChange}
+                onTimeChange={handleTimeChange}
               />
             ) : (
               <Field>
@@ -169,7 +183,7 @@ export function VaccineBatchDrawer({
                   value={draft.date}
                   ariaLabel="实际接种日期"
                   drawerTitle="实际接种日期"
-                  onChange={(date) => patchDraft({ date })}
+                  onChange={handleDateChange}
                 />
               </Field>
             )}
@@ -182,10 +196,8 @@ export function VaccineBatchDrawer({
               recentClinics={recentClinics}
               autoFilled={draft.clinicAutoFilled}
               pinAsDefault={draft.pinAsDefault}
-              onPinAsDefaultChange={(pinAsDefault) => patchDraft({ pinAsDefault })}
-              onChange={(nextValue) =>
-                setDraft((prev) => applyBatchClinicChange(prev, nextValue, latestRef.current.defaultClinicName))
-              }
+              onPinAsDefaultChange={handlePinChange}
+              onChange={handleClinicChange}
             />
             {draft.preserveExistingClinicsHint && !draft.clinicName.trim() ? (
               <p className="-mt-2 text-xs text-muted-foreground">部分剂次已记录接种地点，留空将保留各自原有地点。</p>
@@ -206,4 +218,4 @@ export function VaccineBatchDrawer({
       ) : null}
     </EntityDrawer>
   );
-}
+});

@@ -1,7 +1,11 @@
 name: Setup Web Toolchain with Cache
-description: 配置 pnpm、Node.js 与前端依赖，并按需缓存并安装 OpenSpec CLI。
+description: 配置 Node.js、按需配置 pnpm 与前端依赖，并按需缓存安装 OpenSpec CLI。
 
 inputs:
+  install-deps:
+    description: 是否配置 pnpm、恢复 pnpm 缓存并执行 pnpm install --frozen-lockfile
+    required: false
+    default: "true"
   install-openspec:
     description: 是否缓存并安装 OpenSpec CLI 到 PATH
     required: false
@@ -15,16 +19,26 @@ runs:
   using: composite
   steps:
     - name: Setup pnpm
-      uses: pnpm/action-setup@v6
+      if: inputs.install-deps == 'true'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-    - name: Setup Node.js
-      id: node
-      uses: actions/setup-node@v7
+    - name: Setup Node.js with pnpm cache
+      if: inputs.install-deps == 'true'
+      id: node_pnpm
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version-file: ".node-version"
         cache: "pnpm"
 
+    - name: Setup Node.js
+      if: inputs.install-deps != 'true'
+      id: node_plain
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: ".node-version"
+
     - name: Install frontend dependencies
+      if: inputs.install-deps == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
 
@@ -32,15 +46,19 @@ runs:
       if: inputs.install-openspec == 'true'
       id: openspec_env
       shell: bash
-      run: echo "dir=${HOME}/.local/openspec-${{ inputs.openspec-version }}" >> "$GITHUB_OUTPUT"
+      run: |
+        {
+          echo "dir=${HOME}/.local/openspec-${{ inputs.openspec-version }}"
+          echo "node_version=${{ steps.node_pnpm.outputs.node-version || steps.node_plain.outputs.node-version }}"
+        } >> "$GITHUB_OUTPUT"
 
     - name: Cache OpenSpec CLI
       if: inputs.install-openspec == 'true'
       id: openspec_cache
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.openspec_env.outputs.dir }}
-        key: openspec-cli-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.node.outputs.node-version }}-${{ inputs.openspec-version }}
+        key: openspec-cli-${{ runner.os }}-${{ runner.arch }}-node-${{ steps.openspec_env.outputs.node_version }}-${{ inputs.openspec-version }}
 
     - name: Install OpenSpec CLI
       if: inputs.install-openspec == 'true' && steps.openspec_cache.outputs.cache-hit != 'true'

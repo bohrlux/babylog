@@ -266,7 +266,7 @@ export function MilkStashSection() {
                 <p
                   className={
                     overview.expiring_soon_count > 0
-                      ? 'text-base font-semibold text-warning tabular-nums'
+                      ? 'text-base font-semibold text-warning-soft-foreground tabular-nums'
                       : 'text-base font-semibold tabular-nums'
                   }
                 >

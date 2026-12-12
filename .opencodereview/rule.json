@@ -1,0 +1,60 @@
+{
+  "include": ["backend/**/*_test.go", "tests/**/*.test.ts"],
+  "exclude": [
+    "docs/**",
+    "**/*.md",
+    "dist/**",
+    "bin/**",
+    "public/**",
+    "src/routeTree.gen.ts",
+    "pnpm-lock.yaml",
+    "backend/go.sum",
+    "openspec/**",
+    ".omp/**",
+    ".pi/**",
+    ".agents/**",
+    "skills-lock.json"
+  ],
+  "rules": [
+    {
+      "path": "backend/**/*_test.go",
+      "rule": "这是 BabyLog 后端 Go 测试代码（含纯单元测试、store_test.go、backend/internal/integration/*_test.go 与 backend/cmd/babylog/cli_test.go）。本项目规则优先于合并的系统规则；格式、go vet、staticcheck、auth.SessionCookieName、RequireCookiePair、纯单测禁 database.Open、集成测试的 Spec: 模板与步骤编号，以及全部 Go 测试的机械注释格式已由 pnpm lint 保障，不要重复报告。重点检查语义与测试可信度缺陷：\n1. 断言深度与预期一致（对齐 docs/testing-guide.md）：核查断言是否真正验证预期行为与「测试目标」声称的每项结果（含每个 HTTP 动词、排序、全零填充、反向越权主体与边界入参），拦截反向断言、静默跳过（如条件分支里 t.Skip 掩盖失败）及仅凭切片长度、内存返回值或冷启动兜底值的弱断言。\n2. 写操作必须回读落库终态：测试 Update（尤其跨子类型切换清空可空列为 NULL）、Delete、BatchUpdate 事务回滚与会话过期清理时，须通过 API 回读或只读 SQLite 查询核验落库终态；拒绝场景须验证零脏写。\n3. 真实 HTTP API 造数与状态码先行：集成测试业务前置数据须 100% 经 Scenario 或真实对外 HTTP API 构造，严禁直接 SQL 插入业务行伪造上下文；响应解码须经 DecodeOK / DecodeStatus 先断言状态码再解包，解引用指针或取切片末项前须先判空/判长。\n4. 并发安全与确定性时间：并发测试的 worker goroutine 严禁直接或间接调用 t.Fatalf / t.FailNow（含封装了 t.Fatalf 的测试客户端或解码助手），须在子协程收集响应与错误并于 wg.Wait() 后由主协程统一断言；涉及时间演进的测试须注入 FakeClock（WithClock）且禁止 time.Sleep；无 FakeClock 的真实进程 CLI 测试不得硬编码可能晚于宿主机当前日期的固定出生或业务日期。\n5. 全局分流接口精准断言 code：凡前端 src/lib/http.ts 按结构化 code 做全局分流的接口（如 INVALID_CREDENTIALS、PASSWORD_CHANGE_REQUIRED），须解码并精准断言 code，不能仅查 HTTP 状态码或中文文案。\n6. 禁止源码文本伪测试与测试分层漂移：禁止通过读取源码文本、正则或读单个 SQL 文件代替真实运行与 database.Open 迁移；集成测试顶层用例保持单场景单函数 + t.Parallel()，不在顶层用 t.Run 拼装多主题巨型用例。\n7. 语境级历史叙事注释：拦截静态正则抓不到的语义级旧缺陷经过/修复旁白、与当前断言矛盾的过时说明及纯复述代码的无增量注释。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "backend/internal/database/migrations/**/*.sql",
+      "rule": "这是 BabyLog SQLite（goose）数据库迁移脚本。本项目规则优先于合并的系统规则；纯格式问题无需报告。重点检查迁移语义与数据安全：\n1. 迁移幂等性与历史不可篡改：不静默修改已发布的历史迁移；新增迁移须具备清晰的 -- +goose Up（及必要的 -- +goose Down 或不可逆说明），确保在全新空库建表与存量旧库升级两条路径下均稳定执行。\n2. SQLite 表重建与事务边界：凡需 PRAGMA foreign_keys = OFF 进行表重建的迁移，须配合 -- +goose NO TRANSACTION 与显式 BEGIN IMMEDIATE / COMMIT，并在重建完成后恢复外键开关与外键完整性校验，避免 PRAGMA 在默认事务内静默失效或破坏引用关系。\n3. 索引、约束与级联语义：核查部分唯一索引（如单管理员唯一约束）、CHECK 枚举、NOT NULL 默认值与 ON DELETE CASCADE 外键级联是否与 Go 领域校验及数据生命周期一致，避免存量数据迁移冲突或删除用户/宝宝后残留孤儿行。\n4. 向后兼容与字段单位注释：新增或改造列须评估存量行回填策略；时间/数值存储单位（UTC 毫秒时间戳、ISO8601、kg/cm/ml）须与既有表结构及 Go 模型一致，并以静态中文注释写明表职责、字段单位与特殊索引约束（不写历史变更叙事）。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "backend/**/*.go",
+      "rule": "这是 BabyLog Go 后端生产代码（backend/cmd/ 与 backend/internal/ 非测试文件）。本项目规则优先于合并的系统规则；gofmt、go vet、staticcheck、孤立导出符号、// cross-table: 标注、包与导出 Go Doc 存在性及机械注释格式已由 pnpm lint 保障，不要重复报告。重点检查语义与架构边界缺陷：\n1. 事务边界与 Select 清空可空列：读后写或多表变更须包入 db.Transaction；更新记录（尤其是跨子类型切换或状态回退）须显式 Select 全部业务列，确保废弃可空列落库为 NULL，防止 GORM 跳过零值或 nil 导致旧列残留。\n2. 三态 *string 语义与查询参数存在性：表达「省略保留原值（nil）vs 显式清空（\"\"）」的更新字段须保持 *string 三态契约并自守裁剪与长度校验；需区分「省略回退默认」与「显式传空返回 400」的查询参数须使用 c.GetQuery 判断存在性。\n3. 多用户与 :babyId 行级隔离：全部宝宝域读写删与批量操作须同时校验当前用户 userID 与 :babyId 归属（批量混入跨娃/跨用户 ID 时整批拒绝且不泄露存在性）；管理员仅管理用户生命周期，不得越权读写删他人宝宝照护数据；导出 Store/事务原语须自守输入不变量，不隐式假设上层中间件已拦截。\n4. 确定性时间与显式依赖注入：依赖当前时间做校验、会话过期、时区切分或聚合的 Store/Service 须支持 WithClock 注入，避免散落裸 time.Now()；目录、日志等外部依赖通过 Options 显式注入，不在路由或构造函数中修改包级全局状态。\n5. 安全基线、慢操作防 TOCTOU 与容量上限：跨 scrypt 等慢计算的读后写须在事务内以条件 WHERE（如原哈希或原状态未变更）配合 RowsAffected 防 TOCTOU，慢计算并发信号量须在派生完成后立即释放（保留 defer 兜底）不跨数据库 I/O 占槽；保持参数化 SQL、subtle.ConstantTimeCompare、os.OpenRoot/embed.FS 防路径穿越；内存限流/缓存表须具备硬容量上限与淘汰策略防 OOM。\n6. 脱敏日志与错误处理：日志统一经 log/slog 输出且零原始请求头、Cookie、密码/令牌或敏感个人数据；GORM 错误判断统一使用 errors.Is，HTTP 错误与异常恢复统一返回结构化中文 JSON。\n7. 跨端契约三处同步：增改删请求/响应字段、路由或结构化错误 code 时，核对 Go json tag、前端 src/lib/*.ts 类型与错误分流及 openspec/specs/ 三处事实来源保持一致；仅内部累加的汇总字段须以 json:\"-\" 隔离。\n8. 语境级历史叙事注释：拦截静态正则抓不到的语义级旧缺陷经过/修复旁白、与当前源码矛盾的过时注释及纯复述代码的无增量注释（术语对齐 GLOSSARY.md）。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "src/**/*.{ts,tsx}",
+      "rule": "这是 BabyLog 前端 React 19 / TypeScript / Tailwind v4 业务与 UI 代码（含 src/components/ui/）。本项目规则优先于合并的系统规则；当合并的系统规则与 BabyLog 约定冲突（例如 Tailwind v4 动态 CSS 变量/图表的必要内联 style、中文注释约定）或涉及 Biome 格式、未使用变量、导入层级边界、原始 Tailwind 色阶、裸表单控件、死导出、CardContent 左右留白、底部 Drawer 滚动属性及非 components/ui/ 业务代码的机械注释格式等 pnpm lint / pnpm check 已保障事项时，以本项目规则为准且不要重复报告。重点检查语义与交互缺陷：\n1. React 19 Ref、状态派生与记忆化：最新回调或快照 Ref 统一在 useLayoutEffect 中同步，渲染期（含 useMemo）不读取可变 ref.current；跨渲染惰性单例用 useState(() => ...) 初始化；可由主列表或会话数据推导的次级状态直接派生，保持 setState updater 纯净且不在 updater 内触发其他 setState；使用 React.memo 时核对直接调用方不传内联 JSX 或非稳定回调。\n2. 提交防误关锁与非幂等防重入锁：提交或删除进行中（isPending）时，弹窗、抽屉与内嵌异步表单的 Collapsible 须锁定关闭/收起（统一传 pending={isPending}）并禁用影响草稿的控件与快捷胶囊；非幂等创建/批量写入、高频直记按钮与一次性撤销回调须配同步 useRef 防重入锁并在 finally 中释放。\n3. Base UI 浮层挂载、进场动画与意图稳定：由可关闭浮层（DropdownMenu、Popover 及移动端 Sidebar 的间接封装；Sidebar 内直接挂载已由静态门禁拦截）触发的弹窗/抽屉须提升至 AppShell 等常驻根节点由 Zustand 驱动；懒挂载 Base UI Drawer/Dialog 须以 open={false} 首帧提交再经 useLayoutEffect 翻转为 true 并处理 chunk 到达前取消关闭兜底；抽屉关闭动画期间保持当前意图稳定；全局浮层锁须绑定活跃槽位归属并在卸载与切娃路径释放；表单初始化 useEffect 仅依赖 [open, entityId] 避免后台 Query 刷新冲掉未保存编辑。\n4. 智能默认值双守卫、场景隔离、三态序列化与步进单调性：异步智能默认值须通过版本（dataUpdatedAt + !isFetching）与 userTouched 双守卫（切换顶部 L1 Tab 不视为编辑）；依赖「今天 / 当前时段」的预填、发烧/时段档位与当日已记标签须在往日补录、编辑与再记一笔态完整隔离，且同日多次给药建议（如短间隔退烧交替）不得被 taken_today/group_done_today 遮蔽；对应后端 *string 三态语义时，留空默认序列化为 undefined、仅明确清空旧值时发送 \"\"；数字/小数输入框以 string 受控，步进控件满足单调性（有限越界先收敛 [min, max]、减号永不增大）；条件显隐开关隐藏时同步复位；主/副联动快捷胶囊切换预设时同步覆写或清空副字段。\n5. 查询分页与数据口径：图表与全量趋势聚合须用显式对齐后端上限（maxListLimit = 100）的专用查询并透传错误重试态，禁止复用 PAGE_SIZE = 20 列表分页 Hook；按日统计或绘图以本地自然日 YYYY-MM-DD 去重；列表翻页失败（isFetchNextPageError）须保留已加载数据并在底部提供内联重试。\n6. 无障碍、移动端防坑与家长友好文案：移动端原生 input/select 保持 text-base md:text-sm 防 iOS 缩放；自定义 Enter 快捷键须跳过 IME 组合态（isComposing || keyCode === 229），全局快捷键须拦截活跃浮层与提交中抽屉；所有 aria-label 用中文、按钮内 Spinner 标 aria-hidden=\"true\" role=\"presentation\"、折叠按钮维护 aria-expanded；375px 窄屏关键/医疗提示允许换行不单行 truncate 截断；界面可见文案面向非技术家长，不泄露技术实现术语。\n7. 语境级历史叙事注释：拦截静态正则抓不到的语义级旧缺陷经过/修复旁白、与当前逻辑矛盾的过时注释及纯复述代码的无增量注释。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "tests/**/*.test.ts",
+      "rule": "这是 BabyLog 前端 L1 Vitest 纯 TypeScript 逻辑单元测试（纯 Node 环境，不含 DOM）。本项目规则优先于合并的系统规则；Biome 格式、机械注释格式、纯 Node 环境与禁用 DOM 测试依赖边界及类型检查已由 pnpm lint / pnpm check 保障，不要重复报告。重点检查纯逻辑测试可信度：\n1. 严格纯 Node 逻辑边界：禁止引入 jsdom、happy-dom、@testing-library/* 或依赖 window/document 等浏览器 DOM API，不得写成组件渲染测试。\n2. 领域不变量与断言可信度：断言须验证具体业务/数学不变量（如三态空值序列化、步进单调性、月龄/曲线计算、自然日去重、浮层槽位锁归属），覆盖正常、边界与负向输入；禁止照抄被测实现逻辑或其当下返回值作为期望，拦截反向断言、仅 toBeDefined/toBeTruthy 的弱断言及静默跳过分支。\n3. 隔离与确定性：用例间不得共享未重置的可变状态（含 Zustand Store 状态与全局 Spy/时钟），不得依赖宿主机当前日期或本地时区导致跨环境漂移。\n4. 语境级历史叙事注释：拦截语义级旧缺陷经过、与当前断言不符的过时说明及纯复述代码的无增量注释。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "{scripts,.githooks}/**",
+      "rule": "这是 BabyLog 工程脚本、静态门禁、配置基线与本地 Git Hooks（含 scripts/*.sh、scripts/*.mjs、scripts/*.json、scripts/check-go-dead-exports.go 与 .githooks/*）。*.sh 与 .githooks/* 的 sh -n、可执行权限、shellcheck，scripts/*.mjs 与 *.json 的 Biome，scripts/check-go-dead-exports.go 的 gofmt/go vet，全量门禁脚本的未知 --flag 拒绝，以及机械注释格式已由 pnpm lint 保障，不要重复报告。重点检查脚本安全、跨平台可靠性与语义质量：\n1. POSIX Shell 跨平台与子进程回收：遵循 POSIX sh（#!/bin/sh 与 set -eu），变量与路径参数严格加双引号防分词/通配与选项注入；跨目录调用时的相对路径须基于调用方工作目录解析；校验后台子进程退出须用 wait 配合超时看门狗直接回收并读取退出码（禁止在 Linux dash 等不异步回收僵尸子进程的 Shell 中以 kill -0 轮询判退出），trap 清理须防重入且确保零进程/临时目录残留。\n2. 退出码、错误传播与凭据安全：门禁或构建失败必须返回非零退出码并向 stderr 输出完整诊断（含子进程/编译/包级错误输出），禁止滥用 || true 静默吞错；严禁向日志或 stderr 输出原始 Cookie、Token 或密码等凭据；网络请求须设置超时并对分页/跳转链接执行同源校验，防止携带 Authorization 跨源泄露。\n3. 门禁自检、环境隔离与工具边界：新增或修改正则/词法/配置校验脚本时，核查 --self-test 同时覆盖词边界正向防误报用例与缩进/多行/边界负向用例；在临时 Git 仓库中运行子进程测试时，须清理继承的 GIT_* / GITHUB_* 环境变量并隔离全局 Git 配置，防止 pre-commit 或 CI 上下文污染测试与真实暂存区；调用本地工具须经 package.json 脚本或 pnpm exec，不假设 devDependencies 位于全局 PATH，也不擅自执行全局安装；顺带拦截明显拼写错误、死代码及临时资源未释放隐患。\n4. 语境级历史叙事注释：拦截语义级变更旁白、与当前门禁逻辑不符的过时说明及纯复述代码的无增量注释。",
+      "merge_system_rule": false
+    },
+    {
+      "path": ".github/workflows/**/*.{yml,yaml}",
+      "rule": "这是 BabyLog GitHub Actions 工作流配置。本项目规则优先于合并的系统规则；YAML 基础格式已由 Biome 保障，不要重复报告。重点检查 CI 安全与可靠性：\n1. 最小权限原则：顶层或各 job 须显式声明最小必需 permissions，避免默认宽权限或给只读检查 job 赋予多余 write 权限。\n2. 防脚本注入：严禁将不可信事件上下文（如 github.event.issue.title、github.event.pull_request.title/body、github.head_ref 等）直接内联进 run: 的 ${{ ... }}，须先经 env: 传递并在 Shell 中加双引号引用。\n3. 凭据隔离与并发控制：Secrets/Token 不得泄露至日志、缓存或构建产物；核对外部 PR 触发边界、pull_request_target 风险与 concurrency 配置，避免发版流程被误取消或产生跨 PR 缓存污染。\n4. Action 供应链与触发完整性：第三方 Action 须锁定到明确版本或不可变 Commit SHA（禁止浮动 @main/@master）；路径过滤与触发条件须覆盖对应门禁，不遗漏必需检查。",
+      "merge_system_rule": true
+    },
+    {
+      "path": ".github/actions/**/*.{yml,yaml}",
+      "rule": "这是 BabyLog 本地 GitHub Actions Composite Action 配置（.github/actions/*/action.yml）。本项目规则优先于合并的系统规则；YAML 基础格式已由 Biome 保障，不要重复报告。重点检查 Composite Action 安全与可靠性：\n1. Action 供应链固定：全部第三方 uses 须按 40 位不可变 Commit SHA 固定并保留版本注释（与 dependabot.yml 监听目录一致）。\n2. 防脚本注入与显式 Shell：每个 run 步骤须显式声明 shell；严禁将不可信外部上下文直接内联进 run 块的 ${{ ... }}，须经 env 传递并双引号引用。\n3. 缓存作用域与条件分支一致性：核对缓存键（key / restore-keys）在可选输入开关（如 install-deps、cache-build、install-openspec）切换时无空输出键、跨模式污染或向后兼容破坏。\n4. 语境级注释规范：保持中文静态事实描述，不写历史变更叙事。",
+      "merge_system_rule": false
+    }
+  ]
+}

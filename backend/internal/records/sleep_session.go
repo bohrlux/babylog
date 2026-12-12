@@ -121,7 +121,7 @@ func (s *Store) HandleActiveSleep(ctx context.Context, babyID, id int64, in Slee
 			return ErrSleepSessionConflict
 		}
 		if finish {
-			rec, err := NewStore(tx).WithClock(s.now).CreateSleep(ctx, babyID, SleepInput{Subtype: session.Subtype, StartedAt: session.StartedAt, EndedAt: in.EndedAt, Note: session.Note})
+			rec, err := NewStore(tx).WithClock(s.now).CreateSleep(ctx, babyID, SleepInput{Subtype: session.Subtype, StartedAt: session.StartedAt, EndedAt: in.EndedAt, Note: session.Note}, WriteOptions{Force: true})
 			if err != nil {
 				return err
 			}

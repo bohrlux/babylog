@@ -33,6 +33,11 @@ export function babyDashboardSummaryQueryKey(babyId: number | null) {
   return ['babies', babyId, 'dashboard', 'summary'] as const;
 }
 
+/** 宝宝每日日志根查询键（含明细与日历活跃标记）。 */
+export function babyDailyLogQueryKey(babyId: number | null) {
+  return ['babies', babyId, 'daily-log'] as const;
+}
+
 /** 宝宝疫苗接种计划查询键。 */
 export function babyVaccinesQueryKey(babyId: number | null) {
   return ['babies', babyId, 'vaccines'] as const;

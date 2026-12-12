@@ -1,11 +1,13 @@
 ---
 name: grilling
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: Grill the user relentlessly about a plan, decision, or idea in full-round frontier batches. Use when the user wants to stress-test their thinking, or uses /grilling, /grill-me, or any 'grill' trigger phrases (overrides one-question-at-a-time defaults in this repo).
 ---
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites are already settled: the questions you can ask _now_ without guessing at answers you haven't heard yet. Ask the whole frontier in one round: number each question and give your recommended answer. Then wait for the user's answers before the next round.
+
+> Repo preference: Always use this full-round frontier format when grilling in this repository (even if a client's built-in `/grill-me` command suggests asking one question at a time). Users can also invoke `/grilling` directly to bypass built-in `/grill-me` shadowing.
 
 Format a round like so:
 
@@ -22,6 +24,8 @@ Format a round like so:
 ```
 
 Word each question so "yes" accepts your recommended answer.
+
+Write each question in plain language and make the practical impact of each option clear. Keep necessary technical or domain terms, glossing them briefly in everyday words. For abstract concepts, edge cases, or non-obvious trade-offs, ground the question in a brief concrete example (preferring the current project's real business scenario, or a familiar scenario when no context exists) that contrasts how the options play out.
 
 Each round the user answers reshapes the tree: settled decisions push the frontier outward and unblock questions that depended on them. Recompute the frontier and ask the next round. A question whose answer depends on another question still open in this round belongs to a _later_ round, not this one.
 

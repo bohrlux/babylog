@@ -10,9 +10,6 @@ import (
 	"github.com/nt1r/babylog/backend/internal/timeutil"
 )
 
-// strPtr 返回字符串字面量或局部变量的指针（Go 不允许直接对字符串字面量取地址 `&"direct"`）。
-func strPtr(s string) *string { return &s }
-
 // trimOptionalString 清洗可选文本指针：nil 或纯空白统一归一化为 nil（落库为 SQL NULL），
 // 非空时按 UTF-8 字符数（而非字节数）校验长度上限。
 func trimOptionalString(p *string, maxRunes int, label string) (*string, error) {

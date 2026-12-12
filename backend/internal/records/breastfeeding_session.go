@@ -157,7 +157,7 @@ func (s *Store) HandleBreastfeeding(ctx context.Context, babyID, id int64, in Br
 				mode := FeedingModeDirect
 				duration := in.LeftMin + in.RightMin
 				note := fmt.Sprintf("计时结束确认：左%d分钟，右%d分钟。", in.LeftMin, in.RightMin) + in.Note
-				record, err := NewStore(tx).WithClock(s.now).CreateFeeding(ctx, babyID, FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: &mode, BreastSide: &side, DurationMin: &duration, RecordedAt: session.StartedAt, Note: note})
+				record, err := NewStore(tx).WithClock(s.now).CreateFeeding(ctx, babyID, FeedingInput{Subtype: FeedingSubtypeBreast, FeedingMode: &mode, BreastSide: &side, DurationMin: &duration, RecordedAt: session.StartedAt, Note: note}, WriteOptions{Force: true})
 				if err != nil {
 					return err
 				}

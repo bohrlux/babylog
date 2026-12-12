@@ -26,7 +26,6 @@ interface PickerShellProps {
   /** 移动端抽屉是否优先聚焦右上角关闭按钮（用于含内部滚动列表的选择器，避免进场阶段滚动跳动同时保持模态焦点合法）。 */
   readonly focusMobileCloseButton?: boolean;
   readonly className?: string;
-  readonly footer?: ReactNode;
   readonly children: ReactNode;
 }
 
@@ -54,7 +53,6 @@ export function PickerShell({
   popoverInitialFocus,
   focusMobileCloseButton = false,
   className,
-  footer,
   children,
 }: PickerShellProps) {
   const mobileCloseRef = useRef<HTMLButtonElement>(null);
@@ -130,7 +128,6 @@ export function PickerShell({
 
           <div className="flex flex-col items-center gap-3 px-4 pt-3 pb-[calc(env(safe-area-inset-bottom)+1rem)]">
             {children}
-            {footer ? <div className="w-full max-w-[19.5rem]">{footer}</div> : null}
           </div>
         </DrawerContent>
       </Drawer>
@@ -146,7 +143,6 @@ export function PickerShell({
 
       <PopoverContent align="start" initialFocus={popoverInitialFocus} className="w-auto p-3">
         {children}
-        {footer}
       </PopoverContent>
     </Popover>
   );

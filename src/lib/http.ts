@@ -1,13 +1,15 @@
-/** 统一的接口请求异常，携带 HTTP 状态码（网络中断时为 0）、可选错误码与面向用户的中文提示 */
+/** 统一的接口请求异常，携带 HTTP 状态码（网络中断时为 0）、可选错误码、原始响应载荷与面向用户的中文提示 */
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly payload?: unknown;
 
-  constructor(status: number, message: string, code?: string) {
+  constructor(status: number, message: string, code?: string, payload?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
+    this.payload = payload;
   }
 }
 
@@ -55,7 +57,7 @@ function throwHttpError(response: Response, url: string, data: unknown, fallback
     data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
       ? data.error
       : fallbackMessage;
-  throw new ApiError(response.status, errorMessage, errorCode);
+  throw new ApiError(response.status, errorMessage, errorCode, data);
 }
 
 /** 统一封装后端 JSON 接口请求，处理取消透传、非认证接口 401 全局清态以及中文错误提取。 */

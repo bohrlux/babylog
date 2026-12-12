@@ -1,5 +1,5 @@
 import { XIcon } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Drawer,
@@ -16,6 +16,8 @@ import { cn } from '@/lib/utils';
 interface EntityDrawerProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** 进出场动画完全结束后的回调（供宿主在退场完成后安全卸载内部子树）。 */
+  readonly onOpenChangeComplete?: (open: boolean) => void;
   /** 提交或删除进行中时为 true：禁用顶部关闭按钮并通过 eventDetails.cancel() 拦截遮罩、Esc、返回键与下滑关闭。 */
   readonly pending?: boolean;
   readonly title: string;
@@ -23,6 +25,7 @@ interface EntityDrawerProps {
   readonly icon?: ReactNode;
   readonly badge?: ReactNode;
   readonly footer?: ReactNode;
+  readonly scrollContainerRef?: RefObject<HTMLDivElement | null>;
   readonly className?: string;
   readonly children: ReactNode;
 }
@@ -33,12 +36,14 @@ interface EntityDrawerProps {
 export function EntityDrawer({
   open,
   onOpenChange,
+  onOpenChangeComplete,
   pending = false,
   title,
   description,
   icon,
   badge,
   footer,
+  scrollContainerRef,
   className,
   children,
 }: EntityDrawerProps) {
@@ -55,6 +60,7 @@ export function EntityDrawer({
         }
         onOpenChange(nextOpen);
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
       swipeDirection={isMobile ? 'down' : 'right'}
       showSwipeHandle={isMobile}
     >
@@ -82,7 +88,7 @@ export function EntityDrawer({
           </DrawerClose>
         </DrawerHeader>
 
-        <div data-base-ui-swipe-ignore className="flex-1 overflow-y-auto px-5 py-4">
+        <div ref={scrollContainerRef} data-base-ui-swipe-ignore className="flex-1 overflow-y-auto px-5 py-4">
           {children}
         </div>
 

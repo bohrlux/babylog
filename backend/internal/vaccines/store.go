@@ -91,50 +91,62 @@ func buildTemplateDoseRecords(babyID int64, tpl vaccineTemplate, nowStr string) 
 	return rows
 }
 
-// ensureNIPSeeded 为指定宝宝幂等地初始化国家免疫规划基础剂次（22 剂，全部为 pending 状态）。
-// 先以只读 Count 快速跳过，避免每次 GET 查询都开启 SQLite 写事务；写路径再用部分唯一索引兜底防并发重复。
-func (s *Store) ensureNIPSeeded(ctx context.Context, babyID int64, nowStr string) error {
-	var nipCount int64
-	if err := s.db.WithContext(ctx).
-		Model(&DoseRecord{}).
-		Where("baby_id = ? AND category = ? AND template_code IS NOT NULL", babyID, CategoryNIP).
-		Count(&nipCount).Error; err != nil {
-		return err
+// hasSeededNIPDoses 检查已读出的疫苗剂次切片是否包含国家免疫规划基线剂次，避免绝大多数请求额外执行 COUNT(*)。
+func hasSeededNIPDoses(records []DoseRecord) bool {
+	for _, r := range records {
+		if r.Category == CategoryNIP && r.TemplateCode != nil {
+			return true
+		}
 	}
-	if nipCount > 0 {
-		return nil
-	}
+	return false
+}
 
+// seedNIPDoses 为指定宝宝幂等地写入国家免疫规划基础剂次（22 剂，全部为 pending 状态）。
+// 配合 00003_vaccines.sql 的部分唯一索引使用 ON CONFLICT DO NOTHING，确保多请求并发首访时幂等不报错。
+func (s *Store) seedNIPDoses(ctx context.Context, babyID int64, nowStr string) error {
 	rows := make([]DoseRecord, 0, 24)
 	for _, tpl := range nipTemplates() {
 		rows = append(rows, buildTemplateDoseRecords(babyID, tpl, nowStr)...)
 	}
 
-	// 配合 00003_vaccines.sql 的部分唯一索引使用 ON CONFLICT DO NOTHING，确保多请求并发首访时幂等不报错。
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 	})
 }
 
+func (s *Store) listDoseRecords(ctx context.Context, babyID int64) ([]DoseRecord, error) {
+	// 同月龄优先展示免费国家免疫规划疫苗（nip），其后按剂次序号与主键稳定排序。
+	var records []DoseRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ?", babyID).
+		Order("age_months ASC, CASE WHEN category = 'nip' THEN 0 ELSE 1 END ASC, dose_number ASC, id ASC").
+		Find(&records).Error; err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
 // GetOverview 返回宝宝完整疫苗计划、进度摘要、下一步焦点、常去接种门诊及最近常用接种地点。
-// 宝宝档案由外层中间件透传，避免重复查询 baby_profiles 表。
+// 宝宝档案由外层中间件透传，避免重复查询 baby_profiles 表；先查列表再按需懒初始化 NIP 剂次，常规访问省去一次 COUNT(*)。
 func (s *Store) GetOverview(ctx context.Context, profile *baby.Profile, loc *time.Location) (*OverviewResponse, error) {
 	if err := requireValidProfile(profile); err != nil {
 		return nil, err
 	}
 	loc = timeutil.OrDefaultLocation(loc)
 	ts := s.sampleTime(loc)
-	if err := s.ensureNIPSeeded(ctx, profile.ID, ts.nowUTC); err != nil {
+
+	records, err := s.listDoseRecords(ctx, profile.ID)
+	if err != nil {
 		return nil, err
 	}
-
-	// 同月龄优先展示免费国家免疫规划疫苗（nip），其后按剂次序号与主键稳定排序。
-	var records []DoseRecord
-	if err := s.db.WithContext(ctx).
-		Where("baby_id = ?", profile.ID).
-		Order("age_months ASC, CASE WHEN category = 'nip' THEN 0 ELSE 1 END ASC, dose_number ASC, id ASC").
-		Find(&records).Error; err != nil {
-		return nil, err
+	if !hasSeededNIPDoses(records) {
+		if seedErr := s.seedNIPDoses(ctx, profile.ID, ts.nowUTC); seedErr != nil {
+			return nil, seedErr
+		}
+		records, err = s.listDoseRecords(ctx, profile.ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	views := projectDoseViews(records, profile.BirthDate, ts.todayKey)
@@ -531,4 +543,41 @@ func (s *Store) readRecentClinics(ctx context.Context, babyID int64) ([]string, 
 		}
 	}
 	return clinics, nil
+}
+
+// ListCompletedAndScheduledInRange 只读查询指定宝宝在闭区间 [startDate, endDate] 内的已接种与已预约剂次，
+// 并按 todayKey 派生对应的提醒状态（completed / scheduled / scheduled_soon / scheduled_overdue）；
+// 该查询绝不触发 NIP 懒初始化写入，且忽略未预约的 pending 剂次。
+func (s *Store) ListCompletedAndScheduledInRange(
+	ctx context.Context,
+	babyID int64,
+	startDate, endDate, todayKey string,
+) ([]RangeDose, error) {
+	if babyID <= 0 || startDate == "" || endDate == "" || endDate < startDate {
+		return nil, nil
+	}
+
+	var rows []DoseRecord
+	if err := s.db.WithContext(ctx).
+		Where(
+			"baby_id = ? AND ((status = ? AND vaccinated_at >= ? AND vaccinated_at <= ?) OR (status = ? AND scheduled_date >= ? AND scheduled_date <= ?))",
+			babyID, StatusCompleted, startDate, endDate, StatusScheduled, startDate, endDate,
+		).
+		Order("id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+
+	out := make([]RangeDose, 0, len(rows))
+	for _, r := range rows {
+		alertState := AlertCompleted
+		if r.Status == StatusScheduled && r.ScheduledDate != nil {
+			alertState = deriveAlertState(StatusScheduled, calendarDayDiff(*r.ScheduledDate, todayKey))
+		}
+		out = append(out, RangeDose{
+			Dose:       r,
+			AlertState: alertState,
+		})
+	}
+	return out, nil
 }

@@ -33,11 +33,12 @@ import {
 
 interface VaccineCatalogDrawerProps {
   readonly open: boolean;
+  readonly birthDate?: string;
   readonly onOpenChange: (open: boolean) => void;
 }
 
 /** 自费疫苗模板库（含默认剂次明细、按需调删后加入与整套移出）及多剂自定义疫苗新增抽屉。 */
-export function VaccineCatalogDrawer({ open, onOpenChange }: VaccineCatalogDrawerProps) {
+export function VaccineCatalogDrawer({ open, birthDate, onOpenChange }: VaccineCatalogDrawerProps) {
   const catalogQuery = useVaccineCatalogQuery(open);
   const addTemplateMutation = useAddVaccineTemplateMutation();
   const deleteTemplateMutation = useDeleteVaccineTemplateMutation();
@@ -376,6 +377,7 @@ export function VaccineCatalogDrawer({ open, onOpenChange }: VaccineCatalogDrawe
 
                           <DoseScheduleEditor
                             rows={draftRows}
+                            birthDate={birthDate}
                             disabled={busy}
                             onChange={(nextRows) => {
                               setTemplateError(null);
@@ -465,6 +467,7 @@ export function VaccineCatalogDrawer({ open, onOpenChange }: VaccineCatalogDrawe
 
                 <DoseScheduleEditor
                   rows={customRows}
+                  birthDate={birthDate}
                   disabled={busy}
                   onChange={(nextRows) => {
                     setCustomError(null);

@@ -1,9 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
-import { invalidateBabyDomain } from '@/lib/baby-api';
 import {
   clearPendingSave,
   getPendingSave,
@@ -11,6 +9,7 @@ import {
   recoverPendingSave,
   usePendingSaves,
 } from '@/lib/pending-save';
+import { useInvalidateBabyRecords } from '@/lib/records';
 import { useOverlayStore } from '@/stores/overlays';
 
 const fieldLabels: Record<string, string> = {
@@ -89,7 +88,7 @@ function readableInput(value: unknown, field = ''): string {
 /** 仅在当前宝宝权限已通过的业务布局展示；恢复动作始终由用户主动发起。 */
 export function PendingSaveNotice({ babyId }: { babyId: number }) {
   usePendingSaves((state) => state.revision);
-  const queryClient = useQueryClient();
+  const invalidateBabyRecords = useInvalidateBabyRecords();
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ id?: string; text: string }>({ text: '' });
   let pending: ReturnType<typeof getPendingSave> = null;
@@ -122,7 +121,7 @@ export function PendingSaveNotice({ babyId }: { babyId: number }) {
             : '已确认保存成功。',
       );
       if (result !== 'missing') {
-        invalidateBabyDomain(queryClient, babyId, 'records');
+        invalidateBabyRecords(babyId);
       }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '核对失败，请稍后重试');

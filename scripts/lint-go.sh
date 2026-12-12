@@ -19,7 +19,7 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 
 cd "$REPO_ROOT/backend"
 
-unformatted=$(gofmt -l .)
+unformatted=$(gofmt -l . "$REPO_ROOT/scripts/check-go-dead-exports.go")
 if [ -n "$unformatted" ]; then
   printf 'Unformatted Go files:\n%s\n' "$unformatted" >&2
   exit 1
@@ -33,6 +33,7 @@ if [ -n "$extra_embed_tags" ]; then
 fi
 
 CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go vet "$REPO_ROOT/scripts/check-go-dead-exports.go"
 # embedwebui 构建标签仅切换 internal/webui 实现，收窄检查范围至受影响包链路以避免重复全仓分析。
 # shellcheck disable=SC2086
 CGO_ENABLED=0 go vet -tags embedwebui $EMBED_WEBUI_PKGS

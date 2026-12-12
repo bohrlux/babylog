@@ -7,7 +7,7 @@ Manages developmental milestones across motor, language, social, and custom doma
 ## Requirements
 
 ### Requirement: Developmental milestone and pediatric checkup CRUD
-The system SHALL provide `GET`, `POST`, `PUT /:id`, and `DELETE /:id` under `/api/babies/:babyId/milestones` and `/api/babies/:babyId/checkups` accepting optional `tz=<IANA>`, validating milestone `category` (`gross_motor | fine_motor | language | social | other`), `title` (`1..80` runes), `achieved_date` (`YYYY-MM-DD`, `[1900-01-01, today]`), and checkup `checkup_date` (`YYYY-MM-DD`, `[1900-01-01, today]`), non-empty details, and optional `next_checkup_date > checkup_date`, returning reverse-chronological items scoped to `:babyId`.
+The system SHALL provide `GET`, `POST`, `PUT /:id`, and `DELETE /:id` under `/api/babies/:babyId/milestones` and `/api/babies/:babyId/checkups` accepting optional `tz=<IANA>`, validating milestone fields (`category`, non-empty `title` up to 80 runes, `achieved_date` in `[1900-01-01, today]`) and checkup fields (`checkup_date` in `[1900-01-01, today]`, non-empty details, optional `next_checkup_date > checkup_date`), and returning reverse-chronological items scoped to `:babyId`.
 
 #### Scenario: Create, list, update, and delete milestones and pediatric checkups
 - **WHEN** an authenticated caregiver creates, updates, lists, and deletes milestones and pediatric checkup records (including clearing optional `next_checkup_date` on update) for `:babyId`

@@ -173,7 +173,7 @@ func TestBabyCaregiversPermissionMatrix(t *testing.T) {
 		}
 		var before, after int64
 		db.Gorm().Table("feeding_records").Count(&before)
-		client.require(t, "POST", base+"/records/feeding", saveInput()["payload"], writeStatus)
+		client.require(t, "POST", base+"/records/feeding?force=true", saveInput()["payload"], writeStatus)
 		db.Gorm().Table("feeding_records").Count(&after)
 		if (role == "viewer" && after != before) || (role != "viewer" && after != before+1) {
 			t.Fatal("角色创建计数错误")

@@ -29,6 +29,10 @@ const SUBTYPE_TABS = [
   { value: 'solid', label: FEEDING_SUBTYPE_LABELS.solid },
 ] as const;
 
+function getFeedingDateKey(rec: FeedingRecord): string {
+  return getLocalDateKeyFromISO(rec.recorded_at);
+}
+
 function formatFeedingSummary(sum?: FeedingDailySummary): string {
   if (!sum) return '';
   const parts: string[] = [];
@@ -93,7 +97,7 @@ function FeedingPage() {
         emptyDescription="记下宝宝的一顿奶或辅食，这里会按天自动汇总。"
         deleteDialogTitle="确认删除这条喂养记录？"
         deleteSuccessToast="喂养记录已删除"
-        getDateKey={(rec) => getLocalDateKeyFromISO(rec.recorded_at)}
+        getDateKey={getFeedingDateKey}
         formatDailySummary={formatFeedingSummary}
         describeRow={describeFeeding}
         formatDeleteDescription={(rec) => {

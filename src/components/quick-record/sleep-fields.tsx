@@ -1,26 +1,25 @@
 import { subMinutes } from 'date-fns';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
-import type { SleepFormState } from '@/components/quick-record/codecs/sleep';
+import {
+  applySleepDateChange,
+  computeSleepDurationMin,
+  inferSleepSubtypeOnTimeEdit,
+  type SleepFormState,
+} from '@/components/quick-record/codecs/sleep';
+import { AutoFillHintRow } from '@/components/quick-record/record-controls';
 import { QuickChip, SegmentedControl } from '@/components/ui/choice-controls';
 import { FieldGroup } from '@/components/ui/field';
 import { SLEEP_SUBTYPE_OPTIONS } from '@/lib/categories';
 import type { SleepSubtype } from '@/lib/records';
-import { combineLocalDateTimeToISO, formatDurationMin, guessSleepSubtype, splitLocalDateTime } from '@/lib/time';
-
-const SLEEP_DURATION_PRESETS = [
-  { label: '30 分钟', minutes: 30 },
-  { label: '45 分钟', minutes: 45 },
-  { label: '1 小时', minutes: 60 },
-  { label: '1.5 小时', minutes: 90 },
-  { label: '2 小时', minutes: 120 },
-  { label: '8 小时', minutes: 480 },
-] as const;
+import { combineLocalDateTimeToISO, formatDurationMin, splitLocalDateTime } from '@/lib/time';
 
 interface SleepFieldsProps {
   readonly state: SleepFormState;
   readonly maxDate: string;
   readonly durationMin: number;
+  readonly durationPresets: readonly number[];
   readonly subtypeLocked: boolean;
+  readonly disabled?: boolean;
   readonly onSubtypeSelect: (subtype: SleepSubtype) => void;
   readonly onChange: (patch: Partial<SleepFormState>) => void;
 }
@@ -29,12 +28,14 @@ export function SleepFields({
   state,
   maxDate,
   durationMin,
+  durationPresets,
   subtypeLocked,
+  disabled = false,
   onSubtypeSelect,
   onChange,
 }: SleepFieldsProps) {
-  // 睡眠补录场景下家长通常是在「宝宝刚睡醒」时记录，因此快捷时长以醒来时间为锚点倒推入睡时间。
-  // 一旦用户主动切换过睡眠类型，后续微调时间不再覆盖用户选择。
+  // 睡眠补录场景下家长通常是在「宝宝刚睡醒」时记录，因此快捷时长以醒来时间为锚点倒推入睡时间；
+  // 快捷时长档位本身已按当前睡眠类型生成，点选档位保持当前类型不被硬编码钟点覆盖。
   function applyDuration(minutes: number) {
     const endISO = combineLocalDateTimeToISO(state.endDate, state.endTime);
     const endDate = endISO ? new Date(endISO) : new Date();
@@ -43,7 +44,7 @@ export function SleepFields({
     onChange({
       startDate: startParts.date,
       startTime: startParts.time,
-      ...(subtypeLocked ? {} : { subtype: guessSleepSubtype(startDate) }),
+      durationHint: undefined,
     });
   }
 
@@ -58,7 +59,8 @@ export function SleepFields({
       endTime: endParts.time,
       startDate: startParts.date,
       startTime: startParts.time,
-      ...(subtypeLocked ? {} : { subtype: guessSleepSubtype(startDate) }),
+      durationHint: undefined,
+      subtype: inferSleepSubtypeOnTimeEdit(state.subtype, startDate, prevDur, subtypeLocked),
     });
   }
 
@@ -70,6 +72,7 @@ export function SleepFields({
           ariaLabel="睡眠类型"
           options={SLEEP_SUBTYPE_OPTIONS}
           value={state.subtype}
+          disabled={disabled}
           onChange={onSubtypeSelect}
         />
       </div>
@@ -79,21 +82,24 @@ export function SleepFields({
           <p className="text-[13px] font-medium text-foreground">快捷时长</p>
           <button
             type="button"
+            disabled={disabled}
             onClick={setEndNow}
-            className="shrink-0 cursor-pointer text-xs font-medium text-primary hover:underline"
+            className="shrink-0 cursor-pointer text-xs font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-50"
           >
             刚醒（设为现在）
           </button>
         </div>
+        {state.durationHint ? <AutoFillHintRow text={state.durationHint} tone="muted" /> : null}
         <div className="flex flex-wrap gap-1.5">
-          {SLEEP_DURATION_PRESETS.map((preset) => (
+          {durationPresets.map((minutes) => (
             <QuickChip
-              key={preset.label}
+              key={minutes}
               tone="sleep"
-              active={durationMin === preset.minutes}
-              onClick={() => applyDuration(preset.minutes)}
+              disabled={disabled}
+              active={durationMin === minutes}
+              onClick={() => applyDuration(minutes)}
             >
-              {preset.label}
+              {formatDurationMin(minutes)}
             </QuickChip>
           ))}
         </div>
@@ -105,14 +111,28 @@ export function SleepFields({
           dateValue={state.startDate}
           timeValue={state.startTime}
           maxDate={maxDate}
+          disabled={disabled}
           dateAriaLabel="入睡日期"
           timeAriaLabel="入睡时间"
-          onDateChange={(nextDate) => onChange({ startDate: nextDate })}
+          onDateChange={(nextDate) =>
+            onChange({ ...applySleepDateChange(state, 'startDate', nextDate, maxDate), durationHint: undefined })
+          }
           onTimeChange={(nextTime) => {
             const parsed = combineLocalDateTimeToISO(state.startDate, nextTime);
+            const nextDurationMin = computeSleepDurationMin({ ...state, startTime: nextTime });
             onChange({
               startTime: nextTime,
-              ...(!subtypeLocked && parsed ? { subtype: guessSleepSubtype(new Date(parsed)) } : {}),
+              durationHint: undefined,
+              ...(parsed
+                ? {
+                    subtype: inferSleepSubtypeOnTimeEdit(
+                      state.subtype,
+                      new Date(parsed),
+                      nextDurationMin,
+                      subtypeLocked,
+                    ),
+                  }
+                : {}),
             });
           }}
         />
@@ -124,10 +144,13 @@ export function SleepFields({
           dateValue={state.endDate}
           timeValue={state.endTime}
           maxDate={maxDate}
+          disabled={disabled}
           dateAriaLabel="醒来日期"
           timeAriaLabel="醒来时间"
-          onDateChange={(nextDate) => onChange({ endDate: nextDate })}
-          onTimeChange={(nextTime) => onChange({ endTime: nextTime })}
+          onDateChange={(nextDate) =>
+            onChange({ ...applySleepDateChange(state, 'endDate', nextDate, maxDate), durationHint: undefined })
+          }
+          onTimeChange={(nextTime) => onChange({ endTime: nextTime, durationHint: undefined })}
         />
       </div>
 

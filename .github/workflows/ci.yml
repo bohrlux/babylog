@@ -5,41 +5,126 @@ on:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  web:
-    name: Web, Guardrails & Typecheck
+  detect:
+    name: Detect Changes
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      web: ${{ steps.changes.outputs.web }}
+      backend: ${{ steps.changes.outputs.backend }}
+      guardrails: ${{ steps.changes.outputs.guardrails }}
+      infra: ${{ steps.changes.outputs.infra }}
+      test_scripts: ${{ steps.changes.outputs.test_scripts }}
+      docs: ${{ steps.changes.outputs.docs }}
+      categories: ${{ steps.changes.outputs.categories }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # 改动路径计算需要完整历史以解析 origin/<base> 与 push before 提交。
+          fetch-depth: 0
 
-      - name: Setup Web toolchain & OpenSpec CLI
+      - name: Detect changed paths
+        id: changes
+        run: sh ./scripts/ci/changed-files.sh >> "$GITHUB_OUTPUT"
+
+  lint-workflows:
+    name: Lint Workflows
+    needs: detect
+    if: needs.detect.outputs.infra == 'true' || needs.detect.outputs.test_scripts == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Lint workflow files (actionlint)
+        # 按多架构 OCI 摘要固定 rhysd/actionlint:1.7.12，保持启用内置 ShellCheck 校验内嵌脚本。
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+      - name: Check CI shell scripts
+        run: |
+          for f in scripts/ci/*.sh; do
+            [ -f "$f" ] || continue
+            sh -n "$f"
+            if [ ! -x "$f" ]; then
+              printf 'Script is not executable (run chmod +x %s): %s\n' "$f" "$f" >&2
+              exit 1
+            fi
+          done
+          shellcheck scripts/ci/*.sh
+
+      - name: Run workflow execution contract tests
+        run: node scripts/ci/test-workflow-execution.mjs
+
+      - name: Run PR body validation contract tests
+        run: node scripts/ci/test-pr-body-validation.mjs
+
+  guardrails:
+    # 作业显示名对应分支保护 Rulesets 必需检查名，调整时须同步更新仓库 Rulesets。
+    name: Guardrails & OpenSpec
+    needs: detect
+    if: needs.detect.outputs.guardrails == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js & OpenSpec CLI
         uses: ./.github/actions/setup-web-cached
         with:
+          install-deps: "false"
           install-openspec: "true"
+
+      - name: Static guardrails & OpenSpec validation
+        run: ./scripts/lint-guardrails.sh
+
+  web:
+    name: Web Checks
+    needs: detect
+    if: needs.detect.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Web toolchain
+        uses: ./.github/actions/setup-web-cached
+        with:
+          install-deps: "true"
+          install-openspec: "false"
 
       - name: Lint frontend (Biome)
         run: pnpm lint:web
 
-      - name: Static guardrails & OpenSpec validation
-        run: pnpm lint:guardrails
-
       - name: Typecheck
         run: pnpm check
+
+      - name: Unit tests & guard (Vitest)
+        run: pnpm test:web:guard
 
       - name: Build frontend static assets
         run: pnpm build:web
 
       - name: Upload frontend static assets
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-web-dist
           path: dist/
@@ -47,10 +132,13 @@ jobs:
 
   backend:
     name: Go Lint & Tests
+    needs: detect
+    if: needs.detect.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go & staticcheck with layered cache
         uses: ./.github/actions/setup-go-cached
@@ -58,20 +146,31 @@ jobs:
           cache-scope: backend
           install-staticcheck: "true"
 
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
       - name: Go lint & staticcheck
         env:
           BABYLOG_REQUIRE_CACHED_STATICCHECK: "true"
         run: ./scripts/lint-go.sh
 
-      - name: Backend unit & integration tests
-        run: ./scripts/test-go.sh
+      - name: Backend tests & anti-skip guard
+        run: node scripts/check-go-test-guard.mjs
+
+      - name: Go coverage ratchet
+        run: node scripts/check-go-coverage.mjs
 
   backend-race:
     name: Go Race Tests
+    needs: detect
+    if: needs.detect.outputs.backend == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go with race build cache
         uses: ./.github/actions/setup-go-cached
@@ -83,17 +182,33 @@ jobs:
 
   build:
     name: Build Single Binary
-    needs: [web, backend]
+    needs: [detect, guardrails, web, backend]
+    # 使用 always() 抵消上游作业（如纯后端 PR 的 web）被 skipped 导致的默认联动跳过，再显式拦截 failure/cancelled。
+    if: ${{ always() && needs.detect.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && (needs.detect.outputs.backend == 'true' || github.event_name == 'push' || github.base_ref == 'main') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download frontend static assets
-        uses: actions/download-artifact@v8
+        if: needs.web.result == 'success'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ci-web-dist
           path: dist
+
+      # 当 Web Checks 被路径跳过而未产出 ci-web-dist 时，就地现建前端 dist/ 供单二进制 embedwebui 打包与冒烟。
+      - name: Setup Web toolchain for fallback frontend build
+        if: needs.web.result != 'success'
+        uses: ./.github/actions/setup-web-cached
+        with:
+          install-deps: "true"
+          install-openspec: "false"
+
+      - name: Build frontend static assets (fallback)
+        if: needs.web.result != 'success'
+        run: pnpm build:web
 
       - name: Setup Go with build cache
         uses: ./.github/actions/setup-go-cached
@@ -101,7 +216,32 @@ jobs:
           # build-server.sh 使用 -trimpath，其 Go build action ID 与普通 go test 不同，须独立缓存作用域。
           cache-scope: build
 
-      - name: Build single binary with embedded frontend
+      - name: Build single binary with embedded frontend & smoke test
         run: |
           ./scripts/build-server.sh
           ./bin/babylog version
+          ./scripts/smoke-binary.sh ./bin/babylog
+
+  test-change-advisory:
+    name: Test Change Advisory
+    needs: detect
+    if: github.event_name == 'pull_request' && (needs.detect.outputs.web == 'true' || needs.detect.outputs.backend == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ".node-version"
+
+      - name: Check test change advisory
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/check-pr-test-advisory.mjs

@@ -7,10 +7,11 @@ interface MilkAmountControlProps {
   readonly valueText: string;
   readonly onChange: (nextText: string) => void;
   readonly presets: readonly number[];
+  readonly disabled?: boolean;
 }
 
 /** 极简奶量步进卡片（左右 -10/+10 + 大号可编辑数字）与常用档位轻胶囊。 */
-export function MilkAmountControl({ valueText, onChange, presets }: MilkAmountControlProps) {
+export function MilkAmountControl({ valueText, onChange, presets, disabled = false }: MilkAmountControlProps) {
   const currentNum = parseStrictInt(valueText) ?? 0;
 
   return (
@@ -27,11 +28,18 @@ export function MilkAmountControl({ valueText, onChange, presets }: MilkAmountCo
         max={FEEDING_BOUNDS.milkMax}
         step={FEEDING_BOUNDS.milkStep}
         defaultValue={FEEDING_BOUNDS.milkDefault}
+        disabled={disabled}
         onChange={onChange}
       />
       <div className="flex flex-wrap gap-1.5">
         {presets.map((ml) => (
-          <QuickChip key={ml} tone="feeding" active={currentNum === ml} onClick={() => onChange(String(ml))}>
+          <QuickChip
+            key={ml}
+            tone="feeding"
+            disabled={disabled}
+            active={currentNum === ml}
+            onClick={() => onChange(String(ml))}
+          >
             {ml} ml
           </QuickChip>
         ))}

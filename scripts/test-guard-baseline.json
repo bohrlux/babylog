@@ -1,0 +1,12 @@
+{
+  "go": {
+    "minTotalTopLevelPassed": 95,
+    "packages": {
+      "internal/integration": 46,
+      "cmd/babylog": 5
+    }
+  },
+  "web": {
+    "minPassed": 108
+  }
+}

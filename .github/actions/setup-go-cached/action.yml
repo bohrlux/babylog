@@ -23,7 +23,7 @@ runs:
   using: composite
   steps:
     - name: Setup Go
-      uses: actions/setup-go@v7
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: "backend/go.mod"
         cache: false
@@ -48,7 +48,7 @@ runs:
         } >> "$GITHUB_OUTPUT"
 
     - name: Cache Go modules (GOMODCACHE)
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.go_env.outputs.gomodcache }}
         # GOMODCACHE 存放与 Go 编译器版本无关的源码包，不绑定 GOVERSION 以在补丁升级时复用。
@@ -58,7 +58,7 @@ runs:
 
     - name: Cache Go build artifacts (GOCACHE)
       if: inputs.cache-build == 'true'
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.go_env.outputs.gocache }}
         # 采用按 go.sum + 作用域的稳定 Key（不拼 github.sha），避免每提交生成新条目膨胀挤占 10 GB 配额；
@@ -70,7 +70,7 @@ runs:
     - name: Cache staticcheck binary
       if: inputs.install-staticcheck == 'true'
       id: staticcheck_bin_cache
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.go_env.outputs.staticcheck_dir }}
         key: staticcheck-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.go_env.outputs.version }}-${{ steps.go_env.outputs.staticcheck_version }}
@@ -90,7 +90,7 @@ runs:
 
     - name: Cache staticcheck analysis cache
       if: inputs.install-staticcheck == 'true'
-      uses: actions/cache@v6
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.go_env.outputs.staticcheck_cache }}
         key: staticcheck-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go_env.outputs.version }}-${{ steps.go_env.outputs.staticcheck_version }}-${{ hashFiles('backend/go.sum') }}

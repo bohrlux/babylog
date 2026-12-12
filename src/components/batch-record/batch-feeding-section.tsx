@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { memo, useId } from 'react';
 import { QuickChip } from '@/components/ui/choice-controls';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import { parseStrictInt } from '@/lib/number';
@@ -28,7 +28,7 @@ interface BatchMilkRowProps {
 }
 
 /** 紧凑奶量填即录入卡：左侧使用 InputGroup 承接数值与 ml 单位，右侧紧跟常用奶量胶囊，留空自动跳过。 */
-function BatchMilkRow({ label, valueText, presets, disabled, onChange }: BatchMilkRowProps) {
+const BatchMilkRow = memo(function BatchMilkRow({ label, valueText, presets, disabled, onChange }: BatchMilkRowProps) {
   const inputId = useId();
   const active = valueText.trim() !== '';
   const currentNum = parseStrictInt(valueText);
@@ -85,7 +85,7 @@ function BatchMilkRow({ label, valueText, presets, disabled, onChange }: BatchMi
       </div>
     </div>
   );
-}
+});
 
 interface BatchFeedingSectionProps {
   readonly directBreastSide: BreastSide | '';
@@ -104,7 +104,7 @@ interface BatchFeedingSectionProps {
 }
 
 /** 批量补录喂养区块：亲喂、瓶喂母乳与配方奶三项独立填即录入，未填项自动跳过。 */
-export function BatchFeedingSection({
+export const BatchFeedingSection = memo(function BatchFeedingSection({
   directBreastSide,
   directBreastMinText,
   bottleBreastMLText,
@@ -214,4 +214,4 @@ export function BatchFeedingSection({
       />
     </section>
   );
-}
+});

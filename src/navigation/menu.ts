@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react';
-import { BarChart3, BellRing, LayoutDashboard, Ruler, Settings2, Syringe, Users } from 'lucide-react';
+import { BarChart3, BellRing, BookOpenText, LayoutDashboard, Ruler, Settings2, Syringe, Users } from 'lucide-react';
 import type { UserRole } from '@/lib/auth';
 import { RECORD_CATEGORY_META, type RecordCategory } from '@/lib/categories';
 import { useOverlayStore } from '@/stores/overlays';
@@ -10,6 +10,7 @@ interface NavItem {
   readonly shortTitle: string;
   readonly url:
     | '/dashboard'
+    | '/daily'
     | '/handoff'
     | '/insights'
     | '/vaccines'
@@ -56,6 +57,13 @@ const NAV_GROUPS: readonly NavGroup[] = [
         shortTitle: '看板',
         url: '/dashboard',
         icon: LayoutDashboard,
+      },
+      {
+        id: 'daily',
+        title: '每日日志',
+        shortTitle: '日志',
+        url: '/daily',
+        icon: BookOpenText,
       },
       {
         id: 'insights',
@@ -122,7 +130,7 @@ const NAV_GROUPS: readonly NavGroup[] = [
 
 const ALL_NAV_ITEMS: readonly NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
-const MOBILE_NAV_IDS = new Set(['dashboard', 'feeding', 'sleep', 'care']);
+const MOBILE_NAV_IDS = new Set(['dashboard', 'daily', 'feeding', 'sleep']);
 
 /** 移动端底部导航栏展示的 4 个高频核心入口（搭配中央快速记一笔按钮）。 */
 export const MOBILE_NAV_ITEMS: readonly NavItem[] = ALL_NAV_ITEMS.filter((item) => MOBILE_NAV_IDS.has(item.id));

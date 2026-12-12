@@ -1,3 +1,4 @@
+import { addCalendarMonthsClamped } from '@/lib/time';
 import {
   type AddVaccineTemplateInput,
   type BatchVaccineInput,
@@ -105,6 +106,14 @@ function parseAgeMonthsInput(
     return { value: null, error: `${prefix}适龄月龄应在 0 至 ${MAX_AGE_MONTHS} 个月之间` };
   }
   return { value: n, error: null };
+}
+
+/** 根据宝宝出生日期与适龄月龄文本计算默认推算接种日（月末钳位，非法月龄返回 undefined）。 */
+export function resolveAgeMonthsDueDate(birthDate: string | undefined, ageMonthsText: string): string | undefined {
+  if (!birthDate) return undefined;
+  const parsed = parseAgeMonthsInput(ageMonthsText);
+  if (parsed.value === null) return undefined;
+  return addCalendarMonthsClamped(birthDate, parsed.value);
 }
 
 function validateVaccinatedAtBounds(

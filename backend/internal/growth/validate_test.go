@@ -17,7 +17,7 @@ func assertValErr(t *testing.T, label string, err error) {
 
 func TestValidateMilestoneAndCheckup(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Shanghai")
-	// UTC 2026-11-23 18:00 == Asia/Shanghai 2026-11-24 02:00
+	// UTC 2026-11-23 18:00 对应上海时间 2026-11-24 02:00
 	now := time.Date(2026, 11, 23, 18, 0, 0, 0, time.UTC)
 
 	m, err := validateMilestone(MilestoneInput{

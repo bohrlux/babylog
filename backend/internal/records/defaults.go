@@ -2,60 +2,263 @@ package records
 
 import (
 	"context"
-	"sort"
+	"time"
+
+	"github.com/nt1r/babylog/backend/internal/timeutil"
 )
 
-// GetSmartDefaults 根据最近历史记录汇总智能默认值，为空历史提供开箱即用的初始默认建议。
+// GetSmartDefaults 根据指定本地时区与最近历史记录汇总智能默认值及预测建议，为空历史提供开箱即用的冷启动兜底。
 //
-// 仅回溯最近 60 条喂养（约 1 周）、20 条睡眠、40 条体温/用药与 30 条自定义护理记录，
-// 确保默认值紧贴宝宝当前月龄习惯，不被早期陈旧数据稀释。
-func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64) (*SmartDefaults, error) {
+// 各品类按独立 30 天有界窗口查询（体温与用药拆分独立上限，避免发烧连续测温挤出日常用药历史），
+// 同时保留全部既有兜底与近期字段的向后兼容语义。
+func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64, loc *time.Location) (*SmartDefaults, error) {
+	resolvedLoc := timeutil.OrDefaultLocation(loc)
+	now := s.now().UTC()
+	cutoff30d := timeutil.FormatUTC(now.AddDate(0, 0, -predictLookbackDays))
+
 	// 1. 初始化冷启动兜底默认值。
 	defaults := &SmartDefaults{
 		Feeding: FeedingDefaults{
-			LastMilkML:            DefaultStarterMilk,
-			FrequentMilkML:        []int{60, 90, 120},
-			LastFeedingSubtype:    FeedingSubtypeFormula,
-			LastMilkSubtype:       FeedingSubtypeFormula,
-			LastBreastMode:        FeedingModeDirect,
-			LastBreastDurationMin: DefaultStarterBreastMin,
-			SuggestedBreastSide:   BreastSideLeft,
-			RecentSolids:          []SolidFoodPreset{},
+			LastMilkML:                 DefaultStarterMilk,
+			FrequentMilkML:             append([]int(nil), defaultMilkFallbackSizes...),
+			LastFeedingSubtype:         FeedingSubtypeFormula,
+			LastMilkSubtype:            FeedingSubtypeFormula,
+			LastBreastMode:             FeedingModeDirect,
+			LastBreastDurationMin:      DefaultStarterBreastMin,
+			SuggestedBreastDurationMin: DefaultStarterBreastMin,
+			SuggestedBreastSide:        BreastSideLeft,
+			RecentSolids:               []SolidFoodPreset{},
 		},
 		Sleep: SleepDefaults{
-			SuggestedNapMin:   DefaultStarterNapMin,
-			SuggestedNightMin: DefaultStarterNightMin,
+			SuggestedNapMin:      DefaultStarterNapMin,
+			SuggestedNightMin:    DefaultStarterNightMin,
+			NapDurationPresets:   append([]int(nil), defaultNapPresetMins...),
+			NightDurationPresets: append([]int(nil), defaultNightPresetMins...),
 		},
 		Health: HealthDefaults{
 			LastTemperatureC: DefaultStarterTemp,
 			RecentMedicines:  []MedicinePreset{},
+			RankedMedicines:  []MedicinePreset{},
+			Temperature: TemperaturePrediction{
+				ValueC:  DefaultStarterTemp,
+				Mode:    TempPredictionModeStarter,
+				Presets: append([]float64(nil), starterTempPresets...),
+			},
 		},
 		Care: CareDefaults{
 			RecentOtherTitles: []string{},
 		},
 	}
 
-	// 2. 回溯最近 60 条喂养记录（按时间倒序），单次遍历同步提取最近奶量、高频奶量、母乳方式/时长、亲喂建议侧别与最近辅食。
-	var feedings []FeedingRecord
+	// 2. 喂养记录：优先读取近 30 天最多 120 条用于时段预测，近 30 天为空时回退最近 60 条维持既有习惯字段。
+	var feedings30d []FeedingRecord
 	if err := s.db.WithContext(ctx).
-		Where("baby_id = ?", babyID).
+		Where("baby_id = ? AND recorded_at >= ?", babyID, cutoff30d).
+		Order("recorded_at DESC, id DESC").
+		Limit(120).
+		Find(&feedings30d).Error; err != nil {
+		return nil, err
+	}
+	legacyFeedings := feedings30d
+	if len(legacyFeedings) == 0 {
+		if err := s.db.WithContext(ctx).
+			Where("baby_id = ?", babyID).
+			Order("recorded_at DESC, id DESC").
+			Limit(60).
+			Find(&legacyFeedings).Error; err != nil {
+			return nil, err
+		}
+	} else if len(legacyFeedings) > 60 {
+		legacyFeedings = legacyFeedings[:60]
+	}
+
+	populateLegacyFeedingDefaults(&defaults.Feeding, legacyFeedings)
+	applyFeedingPredictions(&defaults.Feeding, feedings30d, now, resolvedLoc)
+
+	// 3. 睡眠记录：读取近 30 天最多 60 条用于时段学习与动态时长胶囊，近 30 天为空时回退最近 20 条维持既有中位数。
+	var sleeps30d []SleepRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND ended_at >= ?", babyID, cutoff30d).
+		Order("ended_at DESC, id DESC").
+		Limit(60).
+		Find(&sleeps30d).Error; err != nil {
+		return nil, err
+	}
+	legacySleeps := sleeps30d
+	if len(legacySleeps) == 0 {
+		if err := s.db.WithContext(ctx).
+			Where("baby_id = ?", babyID).
+			Order("ended_at DESC, id DESC").
+			Limit(20).
+			Find(&legacySleeps).Error; err != nil {
+			return nil, err
+		}
+	} else if len(legacySleeps) > 20 {
+		legacySleeps = legacySleeps[:20]
+	}
+
+	populateLegacySleepDefaults(&defaults.Sleep, legacySleeps)
+	applySleepPredictions(&defaults.Sleep, sleeps30d, now, resolvedLoc)
+
+	// 4. 健康记录：体温与用药按子类型独立查询近 30 天各最多 60 条，避免发烧高频测温挤出日常交替用药历史。
+	var temps30d []HealthRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND subtype = ? AND recorded_at >= ?", babyID, HealthSubtypeTemperature, cutoff30d).
 		Order("recorded_at DESC, id DESC").
 		Limit(60).
-		Find(&feedings).Error; err != nil {
+		Find(&temps30d).Error; err != nil {
+		return nil, err
+	}
+	var legacyTemp []HealthRecord
+	if len(temps30d) > 0 {
+		legacyTemp = temps30d[:1]
+	} else {
+		if err := s.db.WithContext(ctx).
+			Where("baby_id = ? AND subtype = ?", babyID, HealthSubtypeTemperature).
+			Order("recorded_at DESC, id DESC").
+			Limit(1).
+			Find(&legacyTemp).Error; err != nil {
+			return nil, err
+		}
+	}
+	if len(legacyTemp) > 0 && legacyTemp[0].TemperatureC != nil {
+		defaults.Health.LastTemperatureC = *legacyTemp[0].TemperatureC
+	}
+
+	var meds30d []HealthRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND subtype = ? AND recorded_at >= ?", babyID, HealthSubtypeMedicine, cutoff30d).
+		Order("recorded_at DESC, id DESC").
+		Limit(60).
+		Find(&meds30d).Error; err != nil {
+		return nil, err
+	}
+	legacyMeds := meds30d
+	if len(legacyMeds) == 0 {
+		if err := s.db.WithContext(ctx).
+			Where("baby_id = ? AND subtype = ?", babyID, HealthSubtypeMedicine).
+			Order("recorded_at DESC, id DESC").
+			Limit(40).
+			Find(&legacyMeds).Error; err != nil {
+			return nil, err
+		}
+	}
+	medSeen := make(map[string]struct{})
+	for _, h := range legacyMeds {
+		if h.MedicineName != nil && len(defaults.Health.RecentMedicines) < 5 {
+			name := *h.MedicineName
+			if _, exists := medSeen[name]; !exists {
+				medSeen[name] = struct{}{}
+				dosage := ""
+				if h.MedicineDosage != nil {
+					dosage = *h.MedicineDosage
+				}
+				defaults.Health.RecentMedicines = append(defaults.Health.RecentMedicines, MedicinePreset{
+					Name:   name,
+					Dosage: dosage,
+				})
+			}
+		}
+	}
+
+	defaults.Health.Temperature = predictTemperature(temps30d, now)
+	defaults.Health.PredictedMedicine, defaults.Health.RankedMedicines = predictMedicine(meds30d, defaults.Health.RecentMedicines, now, resolvedLoc)
+	defaults.Health.SuggestedSubtype = predictHealthSubtype(
+		defaults.Health.Temperature,
+		defaults.Health.PredictedMedicine,
+		temps30d,
+		meds30d,
+		now,
+		resolvedLoc,
+	)
+
+	healthTimeMap := make(map[string][]TimeSuggestion)
+	isFeverMode := defaults.Health.Temperature.Mode == TempPredictionModeFever
+	tempIntervalLookback := 7 * 24 * time.Hour
+	if isFeverMode {
+		tempIntervalLookback = 48 * time.Hour
+	}
+	tempTimes := extractHealthTimestamps(temps30d)
+	if list := buildTimeSuggestions(tempTimes, now, resolvedLoc, "常测", tempIntervalLookback, isFeverMode); len(list) > 0 {
+		healthTimeMap[HealthSubtypeTemperature] = list
+	}
+	medTimes := extractHealthTimestamps(meds30d)
+	if list := buildTimeSuggestions(medTimes, now, resolvedLoc, "常服", 7*24*time.Hour, false); len(list) > 0 {
+		healthTimeMap[HealthSubtypeMedicine] = list
+	}
+	if len(healthTimeMap) > 0 {
+		defaults.Health.TimeSuggestions = healthTimeMap
+	}
+
+	// 5. 护理记录：按子类型独立读取近 30 天记录（尿布仅用于时间胶囊，严禁预填大便性状/颜色）。
+	var others30d []CareRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND subtype = ? AND recorded_at >= ?", babyID, CareSubtypeOther, cutoff30d).
+		Order("recorded_at DESC, id DESC").
+		Limit(60).
+		Find(&others30d).Error; err != nil {
+		return nil, err
+	}
+	legacyOthers := others30d
+	if len(legacyOthers) == 0 {
+		if err := s.db.WithContext(ctx).
+			Where("baby_id = ? AND subtype = ?", babyID, CareSubtypeOther).
+			Order("recorded_at DESC, id DESC").
+			Limit(30).
+			Find(&legacyOthers).Error; err != nil {
+			return nil, err
+		}
+	}
+	careSeen := make(map[string]struct{})
+	for _, c := range legacyOthers {
+		if c.CareTitle != nil && len(defaults.Care.RecentOtherTitles) < 5 {
+			title := *c.CareTitle
+			if _, exists := careSeen[title]; !exists {
+				careSeen[title] = struct{}{}
+				defaults.Care.RecentOtherTitles = append(defaults.Care.RecentOtherTitles, title)
+			}
+		}
+	}
+
+	var baths30d []CareRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND subtype = ? AND recorded_at >= ?", babyID, CareSubtypeBath, cutoff30d).
+		Order("recorded_at DESC, id DESC").
+		Limit(40).
+		Find(&baths30d).Error; err != nil {
 		return nil, err
 	}
 
-	if len(feedings) > 0 {
-		defaults.Feeding.LastFeedingSubtype = feedings[0].Subtype
+	var diapers30d []CareRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ? AND subtype = ? AND recorded_at >= ?", babyID, CareSubtypeDiaper, cutoff30d).
+		Order("recorded_at DESC, id DESC").
+		Limit(120).
+		Find(&diapers30d).Error; err != nil {
+		return nil, err
 	}
 
-	// mlStat 记录每个奶量档位的出现次数与最早出现的倒序下标（firstIndex 越小表示越近期，用于同频次破平局）。
-	type mlStat struct {
-		ml         int
-		count      int
-		firstIndex int
+	applyCarePredictions(&defaults.Care, diapers30d, baths30d, others30d, now, resolvedLoc)
+
+	return defaults, nil
+}
+
+func extractHealthTimestamps(items []HealthRecord) []time.Time {
+	out := make([]time.Time, 0, len(items))
+	for _, h := range items {
+		if ts, err := timeutil.ParseTimestamp(h.RecordedAt); err == nil {
+			out = append(out, ts)
+		}
 	}
-	mlCounts := make(map[int]*mlStat)
+	return out
+}
+
+func populateLegacyFeedingDefaults(target *FeedingDefaults, feedings []FeedingRecord) {
+	if len(feedings) > 0 {
+		target.LastFeedingSubtype = feedings[0].Subtype
+	}
+
+	mlCounts := make(map[int]*milkVolumeStat)
 	hasLastMilk := false
 	hasLastMilkSubtype := false
 	hasLastBreastMode := false
@@ -66,45 +269,45 @@ func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64) (*SmartDefau
 	for idx, f := range feedings {
 		// 记录最近一次奶类喂养类型（忽略辅食），避免纯亲喂/瓶喂母乳宝宝记一顿辅食后首页直记卡回退为配方奶。
 		if !hasLastMilkSubtype && (f.Subtype == FeedingSubtypeFormula || f.Subtype == FeedingSubtypeBreast) {
-			defaults.Feeding.LastMilkSubtype = f.Subtype
+			target.LastMilkSubtype = f.Subtype
 			hasLastMilkSubtype = true
 		}
 		if f.AmountML != nil && *f.AmountML > 0 {
 			ml := *f.AmountML
 			if !hasLastMilk {
-				defaults.Feeding.LastMilkML = ml
+				target.LastMilkML = ml
 				hasLastMilk = true
 			}
 			if st, ok := mlCounts[ml]; ok {
 				st.count++
 			} else {
-				mlCounts[ml] = &mlStat{ml: ml, count: 1, firstIndex: idx}
+				mlCounts[ml] = &milkVolumeStat{ml: ml, count: 1, firstIndex: idx}
 			}
 		}
 		if !hasLastBreastMode && f.Subtype == FeedingSubtypeBreast && f.FeedingMode != nil &&
 			(*f.FeedingMode == FeedingModeDirect || *f.FeedingMode == FeedingModeBottle) {
-			defaults.Feeding.LastBreastMode = *f.FeedingMode
+			target.LastBreastMode = *f.FeedingMode
 			hasLastBreastMode = true
 		}
 		// 亲喂侧别推荐：命中最近一次亲喂后，自动建议交替使用另一侧（上次左侧→建议右侧，其余→建议左侧）。
 		if !hasLastBreast && f.Subtype == FeedingSubtypeBreast && f.FeedingMode != nil && *f.FeedingMode == FeedingModeDirect && f.BreastSide != nil {
 			side := *f.BreastSide
-			defaults.Feeding.LastBreastSide = &side
+			target.LastBreastSide = &side
 			switch side {
 			case BreastSideLeft:
-				defaults.Feeding.SuggestedBreastSide = BreastSideRight
+				target.SuggestedBreastSide = BreastSideRight
 			default:
-				defaults.Feeding.SuggestedBreastSide = BreastSideLeft
+				target.SuggestedBreastSide = BreastSideLeft
 			}
 			hasLastBreast = true
 		}
 		if !hasLastBreastDur && f.Subtype == FeedingSubtypeBreast && f.FeedingMode != nil && *f.FeedingMode == FeedingModeDirect &&
 			f.DurationMin != nil && *f.DurationMin > 0 {
-			defaults.Feeding.LastBreastDurationMin = *f.DurationMin
+			target.LastBreastDurationMin = *f.DurationMin
 			hasLastBreastDur = true
 		}
 		// 倒序遍历下首次命中同名辅食即锁定该辅食最近一次份量，去重保留前 5 项。
-		if f.Subtype == FeedingSubtypeSolid && f.SolidFood != nil && len(defaults.Feeding.RecentSolids) < 5 {
+		if f.Subtype == FeedingSubtypeSolid && f.SolidFood != nil && len(target.RecentSolids) < 5 {
 			food := *f.SolidFood
 			if _, exists := solidSeen[food]; !exists {
 				solidSeen[food] = struct{}{}
@@ -112,7 +315,7 @@ func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64) (*SmartDefau
 				if f.SolidAmount != nil {
 					amount = *f.SolidAmount
 				}
-				defaults.Feeding.RecentSolids = append(defaults.Feeding.RecentSolids, SolidFoodPreset{
+				target.RecentSolids = append(target.RecentSolids, SolidFoodPreset{
 					Food:   food,
 					Amount: amount,
 				})
@@ -120,50 +323,13 @@ func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64) (*SmartDefau
 		}
 	}
 
-	// 3. 选出前 3 个最高频奶量（同频次按最近优先），不足 3 档时用默认档位 [60, 90, 120] 去重补齐。
+	// 选出前 3 个最高频奶量（同频次按最近优先），不足 3 档时用默认档位去重补齐。
 	if len(mlCounts) > 0 {
-		stats := make([]*mlStat, 0, len(mlCounts))
-		for _, st := range mlCounts {
-			stats = append(stats, st)
-		}
-		sort.Slice(stats, func(i, j int) bool {
-			if stats[i].count != stats[j].count {
-				return stats[i].count > stats[j].count
-			}
-			return stats[i].firstIndex < stats[j].firstIndex
-		})
-		top := make([]int, 0, 3)
-		topSeen := make(map[int]struct{})
-		for _, st := range stats {
-			if len(top) >= 3 {
-				break
-			}
-			top = append(top, st.ml)
-			topSeen[st.ml] = struct{}{}
-		}
-		for _, fallback := range []int{60, 90, 120} {
-			if len(top) >= 3 {
-				break
-			}
-			if _, ok := topSeen[fallback]; !ok {
-				top = append(top, fallback)
-				topSeen[fallback] = struct{}{}
-			}
-		}
-		// 高频前 3 档按升序展示给前端胶囊，符合家长从少到多的视觉直觉。
-		sort.Ints(top)
-		defaults.Feeding.FrequentMilkML = top
+		_, target.FrequentMilkML = rankTopMilkVolumes(mlCounts, defaultMilkFallbackSizes)
 	}
+}
 
-	// 4. 回溯最近 20 条睡眠记录，分别提取最多 5 条小睡与夜觉的中位数时长（按 5 / 15 分钟步长对齐）。
-	var sleeps []SleepRecord
-	if err := s.db.WithContext(ctx).
-		Where("baby_id = ?", babyID).
-		Order("ended_at DESC, id DESC").
-		Limit(20).
-		Find(&sleeps).Error; err != nil {
-		return nil, err
-	}
+func populateLegacySleepDefaults(target *SleepDefaults, sleeps []SleepRecord) {
 	napDurs := make([]int, 0, 5)
 	nightDurs := make([]int, 0, 5)
 	for _, sl := range sleeps {
@@ -182,85 +348,15 @@ func (s *Store) GetSmartDefaults(ctx context.Context, babyID int64) (*SmartDefau
 		}
 	}
 	if len(napDurs) > 0 {
-		defaults.Sleep.SuggestedNapMin = medianRounded(napDurs, 5, 15, 240)
+		target.SuggestedNapMin = medianRounded(napDurs, 5, 15, 240)
 	}
 	if len(nightDurs) > 0 {
-		defaults.Sleep.SuggestedNightMin = medianRounded(nightDurs, 15, 120, 720)
+		target.SuggestedNightMin = medianRounded(nightDurs, 15, 120, 720)
 	}
-
-	// 5. 回溯最近 40 条体温与用药记录，提取最近一次体温与去重后的前 5 个常用药品（保留该药品最近一次剂量）。
-	var healths []HealthRecord
-	if err := s.db.WithContext(ctx).
-		Where("baby_id = ? AND subtype IN ?", babyID, []string{HealthSubtypeTemperature, HealthSubtypeMedicine}).
-		Order("recorded_at DESC, id DESC").
-		Limit(40).
-		Find(&healths).Error; err != nil {
-		return nil, err
-	}
-
-	hasTemp := false
-	medSeen := make(map[string]struct{})
-	for _, h := range healths {
-		if !hasTemp && h.Subtype == HealthSubtypeTemperature && h.TemperatureC != nil {
-			defaults.Health.LastTemperatureC = *h.TemperatureC
-			hasTemp = true
-		}
-		if h.Subtype == HealthSubtypeMedicine && h.MedicineName != nil && len(defaults.Health.RecentMedicines) < 5 {
-			name := *h.MedicineName
-			if _, exists := medSeen[name]; !exists {
-				medSeen[name] = struct{}{}
-				dosage := ""
-				if h.MedicineDosage != nil {
-					dosage = *h.MedicineDosage
-				}
-				defaults.Health.RecentMedicines = append(defaults.Health.RecentMedicines, MedicinePreset{
-					Name:   name,
-					Dosage: dosage,
-				})
-			}
-		}
-	}
-
-	// 6. 回溯最近 30 条自定义护理记录，去重提取前 5 个常用护理标题。
-	var cares []CareRecord
-	if err := s.db.WithContext(ctx).
-		Where("baby_id = ? AND subtype = ?", babyID, CareSubtypeOther).
-		Order("recorded_at DESC, id DESC").
-		Limit(30).
-		Find(&cares).Error; err != nil {
-		return nil, err
-	}
-	careSeen := make(map[string]struct{})
-	for _, c := range cares {
-		if c.CareTitle != nil && len(defaults.Care.RecentOtherTitles) < 5 {
-			title := *c.CareTitle
-			if _, exists := careSeen[title]; !exists {
-				careSeen[title] = struct{}{}
-				defaults.Care.RecentOtherTitles = append(defaults.Care.RecentOtherTitles, title)
-			}
-		}
-	}
-
-	return defaults, nil
 }
 
 // medianRounded 计算时长样本的中位数并四舍五入到指定分钟步长，再钳位到 [minVal, maxVal]，
 // 用中位数而非单次最近值可避免偶发短睡或长睡导致下一次默认倒推时长失真。
 func medianRounded(durations []int, step, minVal, maxVal int) int {
-	// 通过 append([]int(nil), ...) 拷贝新切片再排序，避免 sort.Ints 原地修改调用方切片。
-	sorted := append([]int(nil), durations...)
-	sort.Ints(sorted)
-	mid := len(sorted) / 2
-	med := sorted[mid]
-	if len(sorted)%2 == 0 {
-		med = (sorted[mid-1] + sorted[mid]) / 2
-	}
-	rounded := ((med + step/2) / step) * step
-	if rounded < minVal {
-		return minVal
-	}
-	if rounded > maxVal {
-		return maxVal
-	}
-	return rounded
+	return roundClamp(medianOrdered(durations), step, minVal, maxVal)
 }

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nt1r/babylog/backend/internal/auth"
 	"github.com/nt1r/babylog/backend/internal/baby"
+	"github.com/nt1r/babylog/backend/internal/dailylog"
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/export"
 	"github.com/nt1r/babylog/backend/internal/growth"
@@ -132,15 +133,36 @@ func parseBabyTimezoneContext(c *gin.Context) (*baby.Profile, *time.Location, bo
 	return profile, loc, true
 }
 
-// writeAPIError 将各领域包的预期业务校验/状态冲突/未命中错误统一映射为结构化中文 JSON 响应，
-// 其余未预期底层错误仅记录脱敏日志并返回 500；认证登录与改密（需 401/403 凭据分流、清 Cookie 或结构化 code）保留在 authHandler。
+// parseForceQuery 解析日常记录写入接口的可选 force 查询参数：
+// 省略回退为 false；仅接受 true/1/false/0，显式传空或非法值一律返回 HTTP 400。
+func parseForceQuery(c *gin.Context) (bool, bool) {
+	raw, exists := c.GetQuery("force")
+	if !exists {
+		return false, true
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1":
+		return true, true
+	case "false", "0":
+		return false, true
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "force 参数无效"})
+		return false, false
+	}
+}
+
+// writeAPIError 将各领域包的预期业务校验/状态冲突/未命中错误统一映射为结构化中文 JSON 响应
+// （含 *records.EntryGuardError 映射为 409 + code/warnings），其余未预期底层错误仅记录脱敏日志并返回 500；
+// 认证登录与改密（需 401/403 凭据分流与清 Cookie）保留在 authHandler。
 func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 	var (
 		authValErr      *auth.ValidationError
 		babyValErr      *baby.ValidationError
 		recordsValErr   *records.ValidationError
+		entryGuardErr   *records.EntryGuardError
 		vaccinesValErr  *vaccines.ValidationError
 		dashboardValErr *dashboard.ValidationError
+		dailyLogValErr  *dailylog.ValidationError
 		exportValErr    *export.ValidationError
 		reminderValErr  *reminders.ValidationError
 		notifValErr     *notifications.ValidationError
@@ -164,10 +186,18 @@ func writeAPIError(c *gin.Context, logger *slog.Logger, op string, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": babyValErr.Error()})
 	case errors.As(err, &recordsValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": recordsValErr.Error()})
+	case errors.As(err, &entryGuardErr):
+		c.JSON(http.StatusConflict, gin.H{
+			"code":     records.EntryGuardCode,
+			"error":    entryGuardErr.Error(),
+			"warnings": entryGuardErr.Warnings,
+		})
 	case errors.As(err, &vaccinesValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": vaccinesValErr.Error()})
 	case errors.As(err, &dashboardValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": dashboardValErr.Error()})
+	case errors.As(err, &dailyLogValErr):
+		c.JSON(http.StatusBadRequest, gin.H{"error": dailyLogValErr.Error()})
 	case errors.As(err, &exportValErr):
 		c.JSON(http.StatusBadRequest, gin.H{"error": exportValErr.Error()})
 	case errors.As(err, &notifValErr):

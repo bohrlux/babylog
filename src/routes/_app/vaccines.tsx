@@ -241,7 +241,7 @@ function VaccinesPage() {
             onOpenChange={setDetailOpen}
           />
 
-          <VaccineCatalogDrawer open={catalogOpen} onOpenChange={setCatalogOpen} />
+          <VaccineCatalogDrawer open={catalogOpen} birthDate={overview.birth_date} onOpenChange={setCatalogOpen} />
 
           <VaccineBatchDrawer
             open={batchOpen}

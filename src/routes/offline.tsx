@@ -2,16 +2,13 @@ import { createFileRoute, Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
-import {
-  disableOfflineQueue,
-  enableOfflineQueue,
-  enqueueOfflineRecord,
-  readOfflineProfile,
-  removeOfflineEntry,
-  syncOfflineQueue,
-} from '@/components/offline/offline-queue';
 import { CareFields } from '@/components/quick-record/care-fields';
-import { createQuickRecordDraft, type QuickRecordDraft } from '@/components/quick-record/codecs/draft';
+import {
+  buildQuickRecordSubmission,
+  createQuickRecordDraft,
+  type QuickRecordDraft,
+} from '@/components/quick-record/codecs/draft';
+import { resolveTemperaturePresets } from '@/components/quick-record/codecs/health';
 import { FeedingFields } from '@/components/quick-record/feeding-fields';
 import { HealthFields } from '@/components/quick-record/health-fields';
 import { Alert } from '@/components/ui/alert';
@@ -22,6 +19,14 @@ import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useDraftUnloadGuard } from '@/hooks/use-draft-unload-guard';
 import { lockOfflineQueue } from '@/lib/offline-access';
+import {
+  disableOfflineQueue,
+  enableOfflineQueue,
+  enqueueOfflineRecord,
+  readOfflineProfile,
+  removeOfflineEntry,
+  syncOfflineQueue,
+} from '@/lib/offline-queue';
 import { formatLocalDateKey } from '@/lib/time';
 import { useAuthStore } from '@/stores/auth';
 
@@ -54,10 +59,10 @@ function OfflinePage() {
     createQuickRecordDraft({ mode: 'create', category: 'feeding' }, undefined, new Date()),
   );
   useDraftUnloadGuard(draft.userTouched);
-  let profile: ReturnType<typeof readOfflineProfile> = null;
+  let profile: ReturnType<typeof readOfflineProfile<QuickRecordDraft>> = null;
   let readError = '';
   try {
-    profile = readOfflineProfile();
+    profile = readOfflineProfile<QuickRecordDraft>();
   } catch (error) {
     readError = error instanceof Error ? error.message : '无法读取本机暂存';
   }
@@ -196,7 +201,9 @@ function OfflinePage() {
                   event.preventDefault();
                   void action(async () => {
                     if (!activeBaby) throw new Error('请选择宝宝');
-                    await enqueueOfflineRecord(activeBaby.id, draft, editing);
+                    const built = buildQuickRecordSubmission(draft, { mode: 'create', category: draft.category });
+                    if (!built.ok) throw new Error(built.error);
+                    await enqueueOfflineRecord(activeBaby.id, draft, built.request, editing);
                     setDraft(
                       createQuickRecordDraft({ mode: 'create', category: draft.category }, undefined, new Date()),
                     );
@@ -240,6 +247,7 @@ function OfflinePage() {
                   {draft.category === 'health' && (
                     <HealthFields
                       state={draft.health}
+                      temperaturePresets={resolveTemperaturePresets(undefined, false)}
                       medicinePresets={[]}
                       onChange={(change) => patch({ health: { ...draft.health, ...change } })}
                     />

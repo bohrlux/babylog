@@ -1,4 +1,3 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
 import { Alert } from '@/components/ui/alert';
@@ -8,23 +7,16 @@ import { SegmentedControl } from '@/components/ui/choice-controls';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { useActiveBaby } from '@/lib/baby';
+import {
+  type Caregiver,
+  useBabyCaregiversQuery,
+  useBabySentInvitationsQuery,
+  useCareInvitationInboxQuery,
+  useInvalidateCaregiverQueries,
+} from '@/lib/caregivers';
 import { apiRequest } from '@/lib/http';
-import { babiesQueryKey } from '@/lib/query-client';
 import { useAuthStore } from '@/stores/auth';
 
-interface Invitation {
-  id: number;
-  baby_id: number;
-  baby_name: string;
-  target_name: string;
-  role: string;
-  expires_at: string;
-}
-interface Caregiver {
-  user_id: number;
-  username: string;
-  role: string;
-}
 const roles = [
   { value: 'recorder', label: '可记录' },
   { value: 'viewer', label: '仅查看' },
@@ -36,7 +28,7 @@ const labels: Record<string, string> = { owner: '建档管理者', manager: '管
 export function CaregiversSection() {
   const { activeBaby, selectBaby } = useActiveBaby();
   const userId = useAuthStore((s) => s.user?.id ?? null);
-  const client = useQueryClient();
+  const invalidateCaregivers = useInvalidateCaregiverQueries();
   const [username, setUsername] = useState(''),
     [role, setRole] = useState<'manager' | 'recorder' | 'viewer'>('recorder'),
     [busy, setBusy] = useState(false),
@@ -44,22 +36,9 @@ export function CaregiversSection() {
   const [remove, setRemove] = useState<{ babyId: number; member: Caregiver } | null>(null);
   const lock = useRef(false);
   const canManage = activeBaby?.access_role === 'owner' || activeBaby?.access_role === 'manager';
-  const inbox = useQuery({
-    queryKey: ['care-invitations', userId],
-    queryFn: () => apiRequest<{ invitations: Invitation[] }>('/api/care-invitations'),
-    enabled: userId !== null,
-    refetchInterval: 30_000,
-  });
-  const members = useQuery({
-    queryKey: ['babies', activeBaby?.id, 'caregivers'],
-    queryFn: () => apiRequest<{ caregivers: Caregiver[] }>(`/api/babies/${activeBaby?.id}/caregivers`),
-    enabled: !!activeBaby,
-  });
-  const sent = useQuery({
-    queryKey: ['babies', activeBaby?.id, 'invitations'],
-    queryFn: () => apiRequest<{ invitations: Invitation[] }>(`/api/babies/${activeBaby?.id}/invitations`),
-    enabled: !!activeBaby && canManage,
-  });
+  const inbox = useCareInvitationInboxQuery(userId);
+  const members = useBabyCaregiversQuery(activeBaby?.id);
+  const sent = useBabySentInvitationsQuery(activeBaby?.id, canManage);
   async function action(work: () => Promise<unknown>) {
     if (lock.current) return;
     lock.current = true;
@@ -67,11 +46,7 @@ export function CaregiversSection() {
     setMessage('');
     try {
       await work();
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['care-invitations', userId] }),
-        client.invalidateQueries({ queryKey: babiesQueryKey(userId) }),
-        client.invalidateQueries({ queryKey: ['babies', activeBaby?.id] }),
-      ]);
+      await invalidateCaregivers(userId, activeBaby?.id);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : '操作未完成');
     } finally {
@@ -111,7 +86,7 @@ export function CaregiversSection() {
                       body: {},
                     });
                     if (result.state === 'accepted') {
-                      await client.invalidateQueries({ queryKey: babiesQueryKey(userId) });
+                      await invalidateCaregivers(userId, activeBaby?.id, true);
                       selectBaby(item.baby_id);
                     }
                     setMessage(

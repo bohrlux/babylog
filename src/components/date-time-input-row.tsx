@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { DatePicker } from '@/components/ui/date-picker';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { TimePicker } from '@/components/ui/time-picker';
@@ -6,6 +7,7 @@ import { cn } from '@/lib/utils';
 interface DateTimeInputRowProps {
   readonly dateValue: string;
   readonly timeValue: string;
+  readonly timeDefaultScrollTime?: string;
   readonly minDate?: string;
   readonly maxDate?: string;
   readonly dateId?: string;
@@ -27,9 +29,10 @@ interface DateTimeInputRowProps {
  * 通用日期 + 时间并排输入行：
  * 统一快捷记录、睡眠起止与疫苗预约的日期时间选择布局，两端均采用跨端一致的 DatePicker / TimePicker。
  */
-export function DateTimeInputRow({
+export const DateTimeInputRow = memo(function DateTimeInputRow({
   dateValue,
   timeValue,
+  timeDefaultScrollTime,
   minDate,
   maxDate,
   dateId,
@@ -64,6 +67,7 @@ export function DateTimeInputRow({
     <TimePicker
       id={timeId}
       value={timeValue}
+      defaultScrollTime={timeDefaultScrollTime}
       placeholder={timePlaceholder}
       clearable={timeClearable}
       disabled={disabled}
@@ -96,4 +100,4 @@ export function DateTimeInputRow({
       )}
     </div>
   );
-}
+});

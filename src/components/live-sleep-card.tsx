@@ -108,7 +108,7 @@ export function LiveSleepCard({ babyId, canWrite }: { readonly babyId: number | 
         </CardHeader>
         <CardContent className="space-y-3">
           {savedMessage && (
-            <p role="status" className="text-sm text-success">
+            <p role="status" className="text-sm text-success-soft-foreground">
               {savedMessage}
             </p>
           )}

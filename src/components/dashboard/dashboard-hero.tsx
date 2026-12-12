@@ -25,14 +25,14 @@ export function DashboardHero({ now, todayLabel, baby }: DashboardHeroProps) {
       aria-label="今日问候与宝宝信息"
       className="relative overflow-hidden rounded-3xl border border-border/75 bg-card p-4 shadow-xs sm:p-5"
     >
-      {/* 柔和绘本氛围底光（纯语义变量，亮暗主题自适应） */}
+      {/* 柔和绘本氛围底光（纯语义变量 radial-gradient，亮暗主题自适应且零高斯模糊开销） */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-12 -right-10 size-44 rounded-full bg-accent/65 blur-2xl"
+        className="pointer-events-none absolute -top-16 -right-14 size-60 rounded-full bg-[radial-gradient(circle,var(--accent)_0%,transparent_70%)] opacity-80"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -bottom-14 -left-10 size-36 rounded-full bg-feeding-soft/60 blur-2xl"
+        className="pointer-events-none absolute -bottom-18 -left-14 size-52 rounded-full bg-[radial-gradient(circle,var(--feeding-soft)_0%,transparent_70%)] opacity-85"
       />
 
       <div className="relative flex flex-col gap-3.5 @3xl/main:flex-row @3xl/main:items-center @3xl/main:justify-between @3xl/main:gap-6">

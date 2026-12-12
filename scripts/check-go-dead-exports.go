@@ -1,7 +1,8 @@
-// Command check-go-dead-exports 扫描 backend/internal 下的导出符号与导出 Go Doc：
+// Command check-go-dead-exports 扫描 backend/internal 下的导出符号、导出 Go Doc 与未读内部结构体字段：
 //  1. 拦截全仓（含测试与各构建标签文件）零引用的导出函数、方法、类型、常量与变量（补齐 staticcheck U1000 仅查未导出符号的盲区）；
 //  2. 拦截 backend/internal 下仅被同包引用的导出顶层函数，防止无跨包调用方的内部助手泄漏为导出 API；
-//  3. 校验导出声明与包注释中的同包 Go Doc `[Symbol]` 链接均指向本包真实存在的导出符号，防止改名或收敛导出面后留下失效文档链接。
+//  3. 校验导出声明与包注释中的同包 Go Doc `[Symbol]` 链接均指向本包真实存在的导出符号，防止改名或收敛导出面后留下失效文档链接；
+//  4. 拦截 backend/internal 下只写未读的未导出结构体字段（补齐 staticcheck U1000 将赋值视作已使用的盲区）。
 package main
 
 import (
@@ -72,10 +73,19 @@ type brokenDocLink struct {
 	target string
 }
 
+type unreadStructField struct {
+	pos        string
+	pkg        string
+	pkgDir     string
+	structName string
+	fieldName  string
+}
+
 type scanResult struct {
-	deadExports    []exportedDecl
-	internalOnly   []exportedDecl
-	brokenDocLinks []brokenDocLink
+	deadExports        []exportedDecl
+	internalOnly       []exportedDecl
+	brokenDocLinks     []brokenDocLink
+	unreadStructFields []unreadStructField
 }
 
 func receiverTypeName(expr ast.Expr) string {
@@ -148,16 +158,26 @@ func scanBackend(backendRoot string) (scanResult, error) {
 
 	var decls []exportedDecl
 	var docEntries []exportedDocEntry
+	var unexportedFields []unreadStructField
 	identUses := map[string]int{}
 	selectorUses := map[string]int{}
 	// selectorPkgKeys[name] 记录通过选择器引用 name 的包键（目录:包名），用于判断导出顶层函数是否存在跨包调用。
 	selectorPkgKeys := map[string]map[string]bool{}
+	// pkgFieldReads[pkgDir][fieldName] 记录包内（含同目录测试文件）所有非纯写入上下文的字段读取，用于识别只写未读的未导出结构体字段。
+	pkgFieldReads := map[string]map[string]bool{}
 	// pkgExportedTop[pkgDir][name] 记录包内所有非测试导出顶层符号。
 	pkgExportedTop := map[string]map[string]bool{}
 	// pkgUnexportedTop[pkgDir][name] 记录包内所有非测试未导出顶层符号，用于捕获收敛导出面后遗留在导出注释中的 `[unexported]` 断链。
 	pkgUnexportedTop := map[string]map[string]bool{}
 	// pkgExportedMembers[pkgDir][typeName][memberName] 记录导出类型的导出方法与导出字段。
 	pkgExportedMembers := map[string]map[string]map[string]bool{}
+
+	markFieldRead := func(pkgDir, name string) {
+		if pkgFieldReads[pkgDir] == nil {
+			pkgFieldReads[pkgDir] = map[string]bool{}
+		}
+		pkgFieldReads[pkgDir][name] = true
+	}
 
 	addTopExport := func(pkgDir, name string) {
 		if pkgExportedTop[pkgDir] == nil {
@@ -193,7 +213,31 @@ func scanBackend(backendRoot string) (scanResult, error) {
 		fileDir := filepath.Clean(filepath.Dir(path))
 		pkgKey := fileDir + ":" + file.Name.Name
 
-		// 收集本文件内全部标识符与选择器引用（先统记，再在汇总时排除声明节点本身）。
+		// 收集本文件内全部标识符、选择器引用以及字段写入节点集合（用于区分只写未读字段）。
+		writeOnlySelectors := map[*ast.SelectorExpr]bool{}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.AssignStmt:
+				for _, lhs := range node.Lhs {
+					switch target := lhs.(type) {
+					case *ast.SelectorExpr:
+						// 直接对字段赋值（x.f = v 或 x.f += v）记作写入，不计入读取。
+						writeOnlySelectors[target] = true
+					case *ast.IndexExpr:
+						// 对结构体 map/slice 字段下标赋值（x.f[k] = v）仅向容器写入，不计入字段读取。
+						if sel, ok := target.X.(*ast.SelectorExpr); ok {
+							writeOnlySelectors[sel] = true
+						}
+					}
+				}
+			case *ast.IncDecStmt:
+				if sel, ok := node.X.(*ast.SelectorExpr); ok {
+					writeOnlySelectors[sel] = true
+				}
+			}
+			return true
+		})
+
 		ast.Inspect(file, func(n ast.Node) bool {
 			switch node := n.(type) {
 			case *ast.SelectorExpr:
@@ -202,6 +246,9 @@ func scanBackend(backendRoot string) (scanResult, error) {
 					selectorPkgKeys[node.Sel.Name] = map[string]bool{}
 				}
 				selectorPkgKeys[node.Sel.Name][pkgKey] = true
+				if !writeOnlySelectors[node] && !ast.IsExported(node.Sel.Name) {
+					markFieldRead(fileDir, node.Sel.Name)
+				}
 			case *ast.Ident:
 				identUses[node.Name]++
 			}
@@ -215,6 +262,37 @@ func scanBackend(backendRoot string) (scanResult, error) {
 
 		relPath, _ := filepath.Rel(backendRoot, path)
 		slashRel := filepath.ToSlash(relPath)
+
+		// 收集包内所有具名结构体（含顶层与函数局部定义）的未导出字段，供后续核验是否存在读取点。
+		ast.Inspect(file, func(n ast.Node) bool {
+			ts, ok := n.(*ast.TypeSpec)
+			if !ok {
+				return true
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok || st.Fields == nil {
+				return true
+			}
+			for _, field := range st.Fields.List {
+				if field.Tag != nil {
+					continue
+				}
+				for _, fn := range field.Names {
+					if fn.IsExported() || fn.Name == "_" {
+						continue
+					}
+					pos := fset.Position(fn.Pos())
+					unexportedFields = append(unexportedFields, unreadStructField{
+						pos:        fmt.Sprintf("%s:%d", slashRel, pos.Line),
+						pkg:        file.Name.Name,
+						pkgDir:     fileDir,
+						structName: ts.Name.Name,
+						fieldName:  fn.Name,
+					})
+				}
+			}
+			return true
+		})
 
 		if file.Doc != nil {
 			pos := fset.Position(file.Doc.Pos())
@@ -471,6 +549,12 @@ func scanBackend(backendRoot string) (scanResult, error) {
 		}
 	}
 
+	for _, f := range unexportedFields {
+		if !pkgFieldReads[f.pkgDir][f.fieldName] {
+			res.unreadStructFields = append(res.unreadStructFields, f)
+		}
+	}
+
 	slices.SortFunc(res.deadExports, func(a, b exportedDecl) int {
 		return strings.Compare(a.pos, b.pos)
 	})
@@ -482,6 +566,9 @@ func scanBackend(backendRoot string) (scanResult, error) {
 			return cmp
 		}
 		return strings.Compare(a.target, b.target)
+	})
+	slices.SortFunc(res.unreadStructFields, func(a, b unreadStructField) int {
+		return strings.Compare(a.pos, b.pos)
 	})
 	return res, nil
 }
@@ -515,8 +602,26 @@ func (Store) TableName() string { return "demo" }
 func (s *Store) UsedMethod() { _ = UsedConst; InternalOnlyFunc() }
 func (s *Store) DeadMethod() {}
 
-// UsedFunc 演示指向不存在成员的失效链接 [Store.MissingMethod]。
-func UsedFunc() { unexportedHelper() }
+// UsedFunc 演示指向不存在成员的失效链接 [Store.MissingMethod] 以及局部结构体只写未读字段检测。
+func UsedFunc() {
+	unexportedHelper()
+	type localMeta struct {
+		readVal     int
+		writeOnly   int
+		writeMap    map[string]struct{}
+		readMap     map[string]struct{}
+	}
+	m := localMeta{
+		readVal:  1,
+		writeMap: map[string]struct{}{},
+		readMap:  map[string]struct{}{},
+	}
+	m.writeOnly = 2
+	m.writeOnly++
+	m.writeMap["a"] = struct{}{}
+	m.readMap["b"] = struct{}{}
+	_ = m.readVal + len(m.readMap)
+}
 func DeadFunc() {}
 func InternalOnlyFunc() {}
 func unexportedHelper() {}
@@ -573,6 +678,16 @@ func main() {
 	if !slices.Equal(gotBroken, wantBroken) {
 		return fmt.Errorf("self-test brokenDocLinks mismatch: got %v, want %v", gotBroken, wantBroken)
 	}
+
+	var gotUnread []string
+	for _, f := range res.unreadStructFields {
+		gotUnread = append(gotUnread, f.structName+"."+f.fieldName)
+	}
+	slices.Sort(gotUnread)
+	wantUnread := []string{"localMeta.writeMap", "localMeta.writeOnly"}
+	if !slices.Equal(gotUnread, wantUnread) {
+		return fmt.Errorf("self-test unreadStructFields mismatch: got %v, want %v", gotUnread, wantUnread)
+	}
 	return nil
 }
 
@@ -614,6 +729,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Found broken Go Doc [Symbol] links in exported comments (update or remove brackets):")
 		for _, b := range res.brokenDocLinks {
 			fmt.Fprintf(os.Stderr, "  %s - %s references %s\n", b.pos, b.owner, b.target)
+		}
+	}
+	if len(res.unreadStructFields) > 0 {
+		failed = true
+		fmt.Fprintln(os.Stderr, "Found write-only / unread unexported Go struct fields in backend/internal/ (delete dead fields):")
+		for _, f := range res.unreadStructFields {
+			fmt.Fprintf(os.Stderr, "  %s - %s.%s.%s\n", f.pos, f.pkg, f.structName, f.fieldName)
 		}
 	}
 	if failed {

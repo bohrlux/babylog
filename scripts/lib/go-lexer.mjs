@@ -1,8 +1,12 @@
 /**
  * 零外部依赖的 Go 与 TS/JS 轻量行级词法扫描器，供中文注释门禁与 OpenSpec 场景引用校验共用。
  * 精确跟踪多行块注释与反引号原始字符串，并为代码行输出剥离注释与字符串字面量后的 `codeOnly` 视图，
- * 避免字符串内的 `/*`、`//`、`t.Run(` 或声明关键字干扰静态规则判断。
+ * 避免字符串内的 `/*`、`//`、`t.Run(` 或声明关键字干扰静态规则判断；所有 `blockBody` 统一以 `/*` 开头。
+ * 支持 `--self-test` 运行纯内存边界自检（零磁盘 IO、防回归）。
  */
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** 扫描代码行剩余字符，更新跨行反引号字符串与多行块注释状态，同时累积剥离字符串与注释后的纯代码片段。 */
 function scanRestOfLine(raw, startCol, lineNo, supportSingleQuoteString, state) {
@@ -165,7 +169,7 @@ export function classifyLines(content, { supportSingleQuoteString }) {
       } else {
         inBlockComment = true;
         blockStartLineNo = lineNo;
-        blockLines = [raw];
+        blockLines = [raw.slice(raw.indexOf('/*'))];
         records.push({ lineNo, raw, kind: 'block_comment', codeOnly: '' });
       }
       continue;
@@ -183,4 +187,64 @@ export function classifyLines(content, { supportSingleQuoteString }) {
   }
 
   return records;
+}
+
+/** 运行纯内存词法边界自检，确保块注释 `blockBody` 契约与跨行原始字符串解析一致。 */
+function runSelfTest() {
+  const tsRecords = classifyLines(
+    [
+      '  /* 单行缩进块注释 */',
+      'function demo() {',
+      '  /* 缩进多行块注释首行',
+      '   * 第二行',
+      '   */',
+      '  const a = 1; /* 行尾起始多行注释',
+      '   * 续行',
+      '   */ const b = 2;',
+      '  const tpl = `含转义反引号 \\` 与 /* 伪注释`, c = 3;',
+      '}',
+    ].join('\n'),
+    { supportSingleQuoteString: true },
+  );
+
+  const bodies = tsRecords.filter((r) => r.blockBody).map((r) => ({ lineNo: r.lineNo, blockBody: r.blockBody }));
+  assert.equal(bodies.length, 3);
+  for (const item of bodies) {
+    assert.ok(item.blockBody?.startsWith('/*'), `blockBody 必须以 /* 开头: ${JSON.stringify(item)}`);
+  }
+  assert.equal(bodies[0].lineNo, 1);
+  assert.equal(bodies[1].lineNo, 3);
+  assert.equal(bodies[2].lineNo, 6);
+  assert.equal(tsRecords[7].codeOnly.trim(), 'const b = 2;');
+  assert.ok(tsRecords[8].codeOnly.includes('c = 3;'), 'TS 模板字符串内转义反引号不应提前闭合字符串');
+
+  const goRecords = classifyLines(
+    ['package demo', 'var s = `raw \\', '/* not a comment', '`', 'const x = 1'].join('\n'),
+    { supportSingleQuoteString: false },
+  );
+  assert.equal(
+    goRecords.filter((r) => r.blockBody).length,
+    0,
+    'Go 反引号原始字符串内的 /* 不应识别为块注释（反斜杠不转义）',
+  );
+  assert.equal(goRecords[4].kind, 'code');
+
+  console.log('go-lexer: self-test ok');
+}
+
+const isDirectEntry = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isDirectEntry) {
+  const args = process.argv.slice(2);
+  let selfTest = false;
+  for (const arg of args) {
+    if (arg === '--self-test') {
+      selfTest = true;
+    } else {
+      console.error(`未知参数：${arg}（仅支持 --self-test）`);
+      process.exit(1);
+    }
+  }
+  if (selfTest) {
+    runSelfTest();
+  }
 }

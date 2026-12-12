@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: 构建前端生产产物（静态文件与目标架构无关，固定在构建机原生平台执行以避免 QEMU 模拟开销）
-FROM --platform=$BUILDPLATFORM node:26.13.1-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM node:26.14.0-alpine AS web-builder
 
 WORKDIR /app
 RUN npm install -g pnpm@12.21.0
@@ -43,7 +43,7 @@ RUN --mount=type=cache,id=go-build-${TARGETOS}-${TARGETARCH},target=/root/.cache
     ./cmd/babylog
 
 # Stage 3: 最小非 root 运行镜像
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG VERSION=dev
 ARG COMMIT=unknown

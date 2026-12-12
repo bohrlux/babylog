@@ -1,5 +1,5 @@
 import * as React from 'react';
-import * as RechartsPrimitive from 'recharts';
+import { ResponsiveContainer, Tooltip } from 'recharts';
 import { cn } from '@/lib/utils';
 
 export type ChartConfig = Record<
@@ -28,7 +28,7 @@ function ChartContainer({
   ...props
 }: React.ComponentProps<'div'> & {
   config: ChartConfig;
-  children: React.ComponentProps<typeof RechartsPrimitive.ResponsiveContainer>['children'];
+  children: React.ComponentProps<typeof ResponsiveContainer>['children'];
 }) {
   const uniqueId = React.useId();
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, '')}`;
@@ -43,8 +43,10 @@ function ChartContainer({
     return vars as React.CSSProperties;
   }, [config]);
 
+  const contextValue = React.useMemo(() => ({ config }), [config]);
+
   return (
-    <ChartContext.Provider value={{ config }}>
+    <ChartContext.Provider value={contextValue}>
       <div
         data-slot="chart"
         data-chart={chartId}
@@ -55,15 +57,15 @@ function ChartContainer({
         )}
         {...props}
       >
-        <RechartsPrimitive.ResponsiveContainer width="100%" height="100%">
+        <ResponsiveContainer width="100%" height="100%">
           {children}
-        </RechartsPrimitive.ResponsiveContainer>
+        </ResponsiveContainer>
       </div>
     </ChartContext.Provider>
   );
 }
 
-const ChartTooltip = RechartsPrimitive.Tooltip;
+const ChartTooltip = Tooltip;
 
 interface TooltipPayloadEntry {
   dataKey?: string | number;

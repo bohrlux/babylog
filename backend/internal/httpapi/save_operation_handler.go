@@ -40,7 +40,11 @@ func (h *recordsHandler) saveOperation(c *gin.Context) {
 			c.JSON(status, gin.H{"error": msg})
 			return
 		}
-		result, err = h.recordStore.SaveOperation(c.Request.Context(), user.ID, babyID, c.Param("operationId"), input)
+		force, ok := parseForceQuery(c)
+		if !ok {
+			return
+		}
+		result, err = h.recordStore.SaveOperation(c.Request.Context(), user.ID, babyID, c.Param("operationId"), input, records.WriteOptions{Force: force})
 	}
 	if err != nil {
 		switch {

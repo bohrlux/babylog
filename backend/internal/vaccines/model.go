@@ -229,3 +229,9 @@ type BatchUpdateInput struct {
 	SetDefaultClinic bool    `json:"set_default_clinic"`
 	Note             *string `json:"note"`
 }
+
+// RangeDose 封装按日期区间只读查出的已接种或已预约疫苗剂次及派生的提醒状态（无 JSON 标签，供每日日志聚合投影）。
+type RangeDose struct {
+	Dose       DoseRecord
+	AlertState string
+}

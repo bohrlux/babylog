@@ -29,8 +29,8 @@ func newRecordsHandler(recordStore *records.Store, logger *slog.Logger) *records
 type recordCRUD[Rec any, In any, Sum any] struct {
 	opPrefix string
 	list     func(context.Context, int64, records.ListFilter) (*records.ListResult[Rec, Sum], error)
-	create   func(context.Context, int64, In) (*Rec, error)
-	update   func(context.Context, int64, int64, In) (*Rec, error)
+	create   func(context.Context, int64, In, ...records.WriteOptions) (*Rec, error)
+	update   func(context.Context, int64, int64, In, ...records.WriteOptions) (*Rec, error)
 	delete   func(context.Context, int64, int64) error
 }
 
@@ -69,7 +69,11 @@ func registerRecordRoutes[Rec any, In any, Sum any](
 			c.JSON(status, gin.H{"error": msg})
 			return
 		}
-		rec, err := crud.create(c.Request.Context(), babyID, input)
+		force, ok := parseForceQuery(c)
+		if !ok {
+			return
+		}
+		rec, err := crud.create(c.Request.Context(), babyID, input, records.WriteOptions{Force: force})
 		if err != nil {
 			writeAPIError(c, h.logger, "create"+crud.opPrefix, err)
 			return
@@ -91,7 +95,11 @@ func registerRecordRoutes[Rec any, In any, Sum any](
 			c.JSON(status, gin.H{"error": msg})
 			return
 		}
-		rec, err := crud.update(c.Request.Context(), babyID, id, input)
+		force, ok := parseForceQuery(c)
+		if !ok {
+			return
+		}
+		rec, err := crud.update(c.Request.Context(), babyID, id, input, records.WriteOptions{Force: force})
 		if err != nil {
 			writeAPIError(c, h.logger, "update"+crud.opPrefix, err)
 			return
@@ -155,13 +163,17 @@ func (h *recordsHandler) registerRoutes(group *gin.RouterGroup) {
 	})
 }
 
-// getDefaults 处理 GET /api/babies/:babyId/records/defaults，汇总返回前端快捷录入所需的智能默认值。
+// getDefaults 处理 GET /api/babies/:babyId/records/defaults，按可选 ?tz= 本地时区汇总返回智能默认值与预测结果。
 func (h *recordsHandler) getDefaults(c *gin.Context) {
 	babyID, ok := mustBabyID(c)
 	if !ok {
 		return
 	}
-	defaults, err := h.recordStore.GetSmartDefaults(c.Request.Context(), babyID)
+	loc, ok := parseTimezoneQuery(c)
+	if !ok {
+		return
+	}
+	defaults, err := h.recordStore.GetSmartDefaults(c.Request.Context(), babyID, loc)
 	if err != nil {
 		writeAPIError(c, h.logger, "getDefaults", err)
 		return
@@ -183,7 +195,7 @@ func (h *recordsHandler) getSolidsSummary(c *gin.Context) {
 	c.JSON(http.StatusOK, summary)
 }
 
-// batchCreate 处理 POST /api/babies/:babyId/records/batch，在单事务内原子创建多条喂养与护理记录（201 / 400）。
+// batchCreate 处理 POST /api/babies/:babyId/records/batch，在单事务内原子创建多条喂养与护理记录（201 / 400 / 409，支持 ?force=true 确认放行）。
 func (h *recordsHandler) batchCreate(c *gin.Context) {
 	babyID, ok := mustBabyID(c)
 	if !ok {
@@ -194,7 +206,11 @@ func (h *recordsHandler) batchCreate(c *gin.Context) {
 		c.JSON(status, gin.H{"error": msg})
 		return
 	}
-	res, err := h.recordStore.BatchCreate(c.Request.Context(), babyID, input)
+	force, ok := parseForceQuery(c)
+	if !ok {
+		return
+	}
+	res, err := h.recordStore.BatchCreate(c.Request.Context(), babyID, input, records.WriteOptions{Force: force})
 	if err != nil {
 		writeAPIError(c, h.logger, "batchCreateRecords", err)
 		return

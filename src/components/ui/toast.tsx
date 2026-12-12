@@ -46,7 +46,7 @@ function ToastList() {
             toast={item}
             data-slot="toast"
             className={cn(
-              'pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-border/80 bg-popover p-3.5 text-popover-foreground shadow-lg transition-all duration-200 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
+              'pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-border/80 bg-popover p-3.5 text-popover-foreground shadow-lg transition-[opacity,transform] duration-200 data-ending-style:translate-y-2 data-ending-style:opacity-0 data-starting-style:translate-y-2 data-starting-style:opacity-0',
             )}
           >
             <Icon

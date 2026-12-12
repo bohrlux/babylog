@@ -1,6 +1,13 @@
 import { parseOptionalStrictNumber } from '@/lib/number';
 import { type CategoryBuildResult, validateNotFutureTimestamp, validateRecordNote } from '@/lib/record-codecs';
-import type { HealthInput, HealthRecord, MedicinePreset, SmartDefaults } from '@/lib/records';
+import type {
+  HealthInput,
+  HealthRecord,
+  MedicinePredictionPattern,
+  MedicinePreset,
+  SmartDefaults,
+  TemperaturePredictionMode,
+} from '@/lib/records';
 import { combineLocalDateTimeToISO } from '@/lib/time';
 
 /** 体温合法区间与步进配置（与后端 records 包 34.0–43.0 ℃ 校验边界对齐）。 */
@@ -10,6 +17,8 @@ export const HEALTH_BOUNDS = {
   tempStep: 0.1,
   tempDefault: 36.6,
 } as const;
+
+const TEMP_FALLBACK_PRESETS: readonly number[] = [36.5, 36.8, 37.3, 38.0, 38.5];
 
 const MEDICINE_FALLBACKS: readonly MedicinePreset[] = [
   { name: '维生素 D3', dosage: '1 粒' },
@@ -23,6 +32,21 @@ export interface HealthFormState {
   temperatureText: string;
   medicineName: string;
   medicineDosage: string;
+  temperatureHint?: string;
+  temperatureMode?: TemperaturePredictionMode;
+  medicineAutoFillReason?: string;
+}
+
+interface HealthOneTapMedicineItem {
+  readonly preset: MedicinePreset;
+  readonly isSuggested: boolean;
+  readonly badgeLabel?: string;
+  readonly isDoneToday: boolean;
+}
+
+interface HealthOneTapMedicineSection {
+  readonly items: readonly HealthOneTapMedicineItem[];
+  readonly suggestionReason?: string;
 }
 
 interface HealthBuildContext {
@@ -33,21 +57,101 @@ interface HealthBuildContext {
   readonly now?: Date;
 }
 
-/** 解析常用药品与营养剂建议（有历史时优先使用最近用药，否则回退默认维 D 建议）。 */
+function resolveMedicinePatternBadge(pattern: MedicinePredictionPattern): string {
+  if (pattern === 'cross_day_cycle') return '今日轮到';
+  if (pattern === 'intraday_alternation') return '交替建议';
+  return '今日建议';
+}
+
+/** 解析常用药品与营养剂建议（优先消费按预测排序的 ranked_medicines，空历史回退默认维 D 建议）。 */
 export function resolveHealthPresets(defaults?: SmartDefaults): readonly MedicinePreset[] {
+  const ranked = defaults?.health.ranked_medicines;
+  if (ranked && ranked.length > 0) {
+    return ranked;
+  }
   return defaults && defaults.health.recent_medicines.length > 0
     ? defaults.health.recent_medicines
     : MEDICINE_FALLBACKS;
 }
 
+/** 解析动态体温快捷档位（实时新建结合常态基准或发烧观测邻近档；往日补录在当日发烧态下隔离发烧档位回退默认 5 档）。 */
+export function resolveTemperaturePresets(defaults?: SmartDefaults, allowLivePredictions = true): readonly number[] {
+  const tempPred = defaults?.health.temperature;
+  if (!allowLivePredictions && tempPred?.mode === 'fever') {
+    return TEMP_FALLBACK_PRESETS;
+  }
+  const presets = tempPred?.presets;
+  return presets && presets.length > 0 ? presets : TEMP_FALLBACK_PRESETS;
+}
+
+/** 构建健康页顶部「常用用药 / 补剂一键直记」条状态：高置信待服药置顶高亮（含日内短间隔交替退烧药），其余今日已记或同轮换组已完成项保留可点并降权标注。 */
+export function buildHealthOneTapMedicines(defaults?: SmartDefaults): HealthOneTapMedicineSection {
+  const source =
+    defaults?.health.ranked_medicines && defaults.health.ranked_medicines.length > 0
+      ? defaults.health.ranked_medicines
+      : (defaults?.health.recent_medicines ?? []);
+  const topThree = source.slice(0, 3);
+  const pred = defaults?.health.predicted_medicine;
+  const hasHighPred = pred?.confidence === 'high';
+
+  let matchedSuggestion = false;
+  const items: HealthOneTapMedicineItem[] = topThree.map((preset) => {
+    // 近 24h 短间隔退烧交替（如布洛芬 ↔ 对乙酰氨基酚）同日需多次服药，当前轮到的待服药不得被 taken_today 降权遮蔽。
+    const isIntradayPred = Boolean(
+      hasHighPred && pred && pred.pattern === 'intraday_alternation' && preset.name === pred.name,
+    );
+    const isDoneToday = !isIntradayPred && Boolean(preset.taken_today || preset.group_done_today);
+    const isSuggested = Boolean(hasHighPred && pred && !isDoneToday && preset.name === pred.name);
+    if (isSuggested) {
+      matchedSuggestion = true;
+    }
+    const badgeLabel =
+      isSuggested && pred ? resolveMedicinePatternBadge(pred.pattern) : isDoneToday ? '今日已记' : undefined;
+    return {
+      preset,
+      isSuggested,
+      badgeLabel,
+      isDoneToday,
+    };
+  });
+
+  return {
+    items,
+    suggestionReason: matchedSuggestion ? pred?.reason : undefined,
+  };
+}
+
 /** 构建临床健康工作区（仅覆盖体温与用药子类型）的新建表单初始状态。 */
-export function createDefaultHealthForm(initialSubtype?: string, defaults?: SmartDefaults): HealthFormState {
-  const subtype: ClinicalHealthSubtype = initialSubtype === 'medicine' ? 'medicine' : 'temperature';
+export function createDefaultHealthForm(
+  initialSubtype?: string,
+  defaults?: SmartDefaults,
+  allowLivePredictions = true,
+): HealthFormState {
+  const explicitSubtype: ClinicalHealthSubtype | undefined =
+    initialSubtype === 'medicine' ? 'medicine' : initialSubtype === 'temperature' ? 'temperature' : undefined;
+  const subtype: ClinicalHealthSubtype =
+    explicitSubtype ?? (allowLivePredictions ? defaults?.health.suggested_subtype : undefined) ?? 'temperature';
+
+  const tempPred = defaults?.health.temperature;
+  const tempValue = allowLivePredictions
+    ? (tempPred?.value_c ?? defaults?.health.last_temperature_c ?? HEALTH_BOUNDS.tempDefault)
+    : tempPred?.mode === 'normal'
+      ? tempPred.value_c
+      : tempPred?.mode === 'fever'
+        ? (tempPred.normal_baseline_c ?? HEALTH_BOUNDS.tempDefault)
+        : (defaults?.health.last_temperature_c ?? HEALTH_BOUNDS.tempDefault);
+
+  const medPred = allowLivePredictions ? defaults?.health.predicted_medicine : undefined;
+  const autoFillMed = medPred?.confidence === 'high' ? medPred : undefined;
+
   return {
     subtype,
-    temperatureText: (defaults?.health.last_temperature_c ?? HEALTH_BOUNDS.tempDefault).toFixed(1),
-    medicineName: '',
-    medicineDosage: '',
+    temperatureText: tempValue.toFixed(1),
+    medicineName: autoFillMed?.name ?? '',
+    medicineDosage: autoFillMed?.dosage ?? '',
+    ...(allowLivePredictions && tempPred?.reason ? { temperatureHint: tempPred.reason } : {}),
+    ...(allowLivePredictions && tempPred && tempPred.mode !== 'starter' ? { temperatureMode: tempPred.mode } : {}),
+    ...(autoFillMed?.reason ? { medicineAutoFillReason: autoFillMed.reason } : {}),
   };
 }
 

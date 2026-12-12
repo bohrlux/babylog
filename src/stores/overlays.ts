@@ -3,8 +3,18 @@ import type { RecordCategory } from '@/lib/categories';
 import type { ExportRangePreset } from '@/lib/export';
 import type { EditableRecord, HealthRecord } from '@/lib/records';
 
+export interface ContextualDateTimeAnchor {
+  readonly dateStr: string;
+  readonly timeStr: string;
+}
+
 export type QuickRecordIntent =
-  | { readonly mode: 'create'; readonly category: RecordCategory; readonly initialSubtype?: string }
+  | {
+      readonly mode: 'create';
+      readonly category: RecordCategory;
+      readonly initialSubtype?: string;
+      readonly initialAnchor?: ContextualDateTimeAnchor;
+    }
   | { readonly mode: 'edit'; readonly target: EditableRecord }
   | { readonly mode: 'duplicate'; readonly target: EditableRecord };
 
@@ -14,7 +24,13 @@ export type GrowthRecordIntent =
   | { readonly mode: 'create'; readonly initialSubtype: GrowthEntrySubtype }
   | { readonly mode: 'edit'; readonly record: HealthRecord };
 
-type GlobalOverlayId = 'quick-record' | 'growth-record' | 'batch-record' | 'export' | 'add-baby' | 'command-palette';
+export type GlobalOverlayId =
+  | 'quick-record'
+  | 'growth-record'
+  | 'batch-record'
+  | 'export'
+  | 'add-baby'
+  | 'command-palette';
 
 const BABY_SCOPED_OVERLAYS: ReadonlySet<GlobalOverlayId> = new Set([
   'quick-record',
@@ -36,13 +52,18 @@ interface OverlayStoreState {
   locked: boolean;
   quickRecordIntent: QuickRecordIntent;
   growthRecordIntent: GrowthRecordIntent;
+  batchInitialDateTime: ContextualDateTimeAnchor | null;
   exportPreset: ExportRangePreset;
-  openQuickCreate: (category?: RecordCategory, initialSubtype?: string) => void;
+  openQuickCreate: (
+    category?: RecordCategory,
+    initialSubtype?: string,
+    initialAnchor?: ContextualDateTimeAnchor,
+  ) => void;
   openQuickEdit: (target: EditableRecord) => void;
   openQuickDuplicate: (target: EditableRecord) => void;
   openGrowthCreate: (initialSubtype?: GrowthEntrySubtype) => void;
   openGrowthEdit: (record: HealthRecord) => void;
-  openBatchRecord: () => void;
+  openBatchRecord: (initialDateTime?: ContextualDateTimeAnchor) => void;
   openExport: (preset?: ExportRangePreset) => void;
   openAddBaby: () => void;
   openCommandPalette: () => void;
@@ -65,9 +86,10 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
   locked: false,
   quickRecordIntent: INITIAL_QUICK_INTENT,
   growthRecordIntent: INITIAL_GROWTH_INTENT,
+  batchInitialDateTime: null,
   exportPreset: INITIAL_EXPORT_PRESET,
 
-  openQuickCreate: (category, initialSubtype) =>
+  openQuickCreate: (category, initialSubtype, initialAnchor) =>
     set((state) => {
       if (state.locked) return state;
       return {
@@ -76,6 +98,7 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
           mode: 'create',
           category: category ?? getQuickIntentCategory(state.quickRecordIntent),
           initialSubtype,
+          initialAnchor,
         },
       };
     }),
@@ -116,10 +139,13 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
       };
     }),
 
-  openBatchRecord: () =>
+  openBatchRecord: (initialDateTime) =>
     set((state) => {
       if (state.locked) return state;
-      return { active: 'batch-record' };
+      return {
+        active: 'batch-record',
+        batchInitialDateTime: initialDateTime ?? null,
+      };
     }),
 
   openExport: (preset = INITIAL_EXPORT_PRESET) =>
@@ -150,7 +176,7 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
     }),
 
   // 仅当目标浮层仍是当前活跃槽位且未加锁时关闭，防止原子切换后的退场回调误关新浮层；
-  // 保留 quickRecordIntent / growthRecordIntent / exportPreset 以避免抽屉滑出动画期间闪烁。
+  // 保留 quickRecordIntent / growthRecordIntent / batchInitialDateTime / exportPreset 以避免抽屉滑出动画期间闪烁。
   close: (id) =>
     set((state) => {
       if (state.active === null || state.locked) return state;
@@ -173,6 +199,7 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
         return {
           quickRecordIntent: state.active === 'quick-record' ? state.quickRecordIntent : INITIAL_QUICK_INTENT,
           growthRecordIntent: state.active === 'growth-record' ? state.growthRecordIntent : INITIAL_GROWTH_INTENT,
+          batchInitialDateTime: state.active === 'batch-record' ? state.batchInitialDateTime : null,
           exportPreset: state.active === 'export' ? state.exportPreset : INITIAL_EXPORT_PRESET,
         };
       }
@@ -180,6 +207,7 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
         active: isBabyScopedActive ? null : state.active,
         quickRecordIntent: INITIAL_QUICK_INTENT,
         growthRecordIntent: INITIAL_GROWTH_INTENT,
+        batchInitialDateTime: null,
         exportPreset: INITIAL_EXPORT_PRESET,
       };
     }),
@@ -191,6 +219,7 @@ export const useOverlayStore = create<OverlayStoreState>((set) => ({
       locked: false,
       quickRecordIntent: INITIAL_QUICK_INTENT,
       growthRecordIntent: INITIAL_GROWTH_INTENT,
+      batchInitialDateTime: null,
       exportPreset: INITIAL_EXPORT_PRESET,
     }),
 }));

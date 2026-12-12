@@ -1,5 +1,5 @@
 import { AlertCircle, Download, RotateCw } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { memo, type ReactNode, useMemo, useRef, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,7 +7,7 @@ import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } f
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { toast } from '@/components/ui/toast';
-import { type ChartExportLegendItem, exportChartContainerToPng } from '@/lib/chart-export';
+import type { ChartExportLegendItem } from '@/lib/chart-export';
 import { cn } from '@/lib/utils';
 
 interface ChartCardExportSpec {
@@ -80,6 +80,8 @@ export function ChartCard({
     busyRef.current = true;
     setExporting(true);
     try {
+      // 仅在点击「保存图片」时按需加载导出器，避免首页看板打包 PNG 渲染逻辑。
+      const { exportChartContainerToPng } = await import('@/lib/chart-export');
       await exportChartContainerToPng({
         container: chartBoxRef.current,
         title: exportSpec.title ?? title,
@@ -249,18 +251,21 @@ export function ChartTooltipRow({
 const CARE_RHYTHM_CHART_CONFIG: ChartConfig = {
   count: { label: '照护次数', color: 'var(--sleep)' },
 };
+const CARE_RHYTHM_MARGIN = { top: 8, right: 8, left: -20, bottom: 0 };
+const CARE_RHYTHM_RADIUS: [number, number, number, number] = [8, 8, 2, 2];
 
 /** 全天 5 时段照护节律柱状图，供首页看板与统计分析页共用同一坐标与视觉口径。 */
-export function CareRhythmBarChart({
+export const CareRhythmBarChart = memo(function CareRhythmBarChart({
   slots,
   maxBarSize = 36,
 }: {
   readonly slots: ReadonlyArray<{ readonly slot: string; readonly count: number }>;
   readonly maxBarSize?: number;
 }) {
+  const chartData = useMemo(() => [...slots], [slots]);
   return (
     <ChartContainer config={CARE_RHYTHM_CHART_CONFIG} className="aspect-auto h-60 w-full">
-      <BarChart data={[...slots]} margin={{ top: 8, right: 8, left: -20, bottom: 0 }}>
+      <BarChart data={chartData} margin={CARE_RHYTHM_MARGIN}>
         <CartesianGrid vertical={false} strokeDasharray="3 3" />
         <XAxis dataKey="slot" tickLine={false} axisLine={false} tickMargin={8} />
         <YAxis tickLine={false} axisLine={false} allowDecimals={false} />
@@ -268,11 +273,11 @@ export function CareRhythmBarChart({
         <Bar
           dataKey="count"
           fill="var(--sleep)"
-          radius={[8, 8, 2, 2]}
+          radius={CARE_RHYTHM_RADIUS}
           maxBarSize={maxBarSize}
           isAnimationActive={false}
         />
       </BarChart>
     </ChartContainer>
   );
-}
+});

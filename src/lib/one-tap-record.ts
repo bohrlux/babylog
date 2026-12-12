@@ -1,4 +1,5 @@
 import type { RecordCategory } from '@/lib/categories';
+import { type EntryGuardWarning, extractEntryGuardWarnings } from '@/lib/entry-guard';
 import type { SaveRecordRequest } from '@/lib/records';
 
 /** 一键直记动作描述：声明待写入载荷构建器、提示文案与防重入键，供看板与健康页共用。 */
@@ -29,6 +30,8 @@ interface OneTapToastPort {
 interface OneTapRecordPorts<K extends string> {
   readonly save: (req: SaveRecordRequest) => Promise<{ readonly id: number }>;
   readonly remove: (category: RecordCategory, id: number) => Promise<void>;
+  readonly confirmWarnings?: (warnings: readonly EntryGuardWarning[]) => Promise<boolean>;
+  readonly getScope?: () => unknown;
   readonly notify: OneTapToastPort;
   readonly now: () => Date;
   readonly formatTime: (iso: string) => string;
@@ -53,10 +56,29 @@ export function createOneTapRecordRunner<K extends string = string>(ports: OneTa
     ports.onBusyChange(action.key);
 
     try {
+      const startScope = ports.getScope?.();
       const recordedAt = ports.now().toISOString();
       const timeText = ports.formatTime(recordedAt);
       const request = action.buildRequest(recordedAt);
-      const created = await ports.save(request);
+      let created: { readonly id: number };
+      try {
+        created = await ports.save(request);
+      } catch (cause) {
+        const warnings = extractEntryGuardWarnings(cause);
+        if (!warnings || !ports.confirmWarnings) {
+          throw cause;
+        }
+        // 若首次请求在途期间发生切换宝宝或页面卸载，直接中止，避免对新宝宝弹出过期确认框或误强提写入。
+        if (ports.getScope && !Object.is(ports.getScope(), startScope)) {
+          return false;
+        }
+        // 确认弹窗期间保持同步锁生效，阻断并发误点其他直记卡；取消或作用域变化则直接退出不弹报错 Toast。
+        const confirmed = await ports.confirmWarnings(warnings);
+        if (!confirmed || (ports.getScope && !Object.is(ports.getScope(), startScope))) {
+          return false;
+        }
+        created = await ports.save({ ...request, force: true });
+      }
       // 单次撤销守卫：防止用户在 Toast 消失前连续点击“撤销”，对已删除记录重复发 DELETE 误报 404。
       let undone = false;
       ports.notify.success(action.toastTitle, `记录时间 ${timeText}`, {

@@ -292,7 +292,7 @@ func assertIsolatedTempDir(t *testing.T, tempRoot string) {
 	}
 }
 
-// setupDistFixtures 构造涵盖 4 类缓存策略的最小前端产物（HTML、PWA manifest、SW 与带哈希资源）及越界符号链接。
+// setupDistFixtures 构造涵盖 4 类缓存策略的最小前端产物（HTML、PWA manifest、SW、带哈希 JS 与根目录图标）及越界符号链接。
 func setupDistFixtures(t *testing.T, tempRoot string) string {
 	t.Helper()
 
@@ -304,7 +304,8 @@ func setupDistFixtures(t *testing.T, tempRoot string) string {
 		filepath.Join(distDir, "index.html"):               "<!doctype html><title>BabyLog Test</title>",
 		filepath.Join(distDir, "manifest.webmanifest"):     `{"name":"BabyLog"}`,
 		filepath.Join(distDir, "sw.js"):                    "self.addEventListener('fetch', () => {});",
-		filepath.Join(distDir, "assets", "app-hash123.js"): "console.log('ok');",
+		filepath.Join(distDir, "favicon.svg"):              `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"></svg>`,
+		filepath.Join(distDir, "assets", "app-hash123.js"): "console.log('ok');" + strings.Repeat("const babylogChunk = 'cacheable-js';", 12),
 	}
 	for path, content := range files {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

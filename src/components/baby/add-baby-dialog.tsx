@@ -19,13 +19,17 @@ import {
 import { formatLocalDateKey } from '@/lib/time';
 import { useOverlayStore } from '@/stores/overlays';
 
+interface AddBabyDialogProps {
+  readonly open: boolean;
+  readonly onOpenChangeComplete?: (open: boolean) => void;
+}
+
 /**
  * 全局新增宝宝档案弹窗：挂载在 AppShell 顶层并由 useOverlayStore 驱动，
  * 避免移动端侧边栏 Drawer 收起卸载子树时把已打开的弹窗一并卸载。
  */
-export function AddBabyDialog() {
+export function AddBabyDialog({ open, onOpenChangeComplete }: AddBabyDialogProps) {
   const navigate = useNavigate();
-  const open = useOverlayStore((state) => state.active === 'add-baby');
   const closeOverlay = useOverlayStore((state) => state.close);
   const { babies } = useActiveBaby();
   const createBaby = useCreateBabyMutation();
@@ -95,6 +99,7 @@ export function AddBabyDialog() {
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !createBaby.isPending) closeOverlay('add-baby');
       }}
+      onOpenChangeComplete={onOpenChangeComplete}
     >
       <DialogContent className="max-w-md">
         <DialogHeader>

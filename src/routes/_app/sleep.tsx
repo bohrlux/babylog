@@ -22,6 +22,10 @@ export const Route = createFileRoute('/_app/sleep')({
 const META = RECORD_CATEGORY_META.sleep;
 const SUBTYPE_TABS = [{ value: 'all', label: '全部' }, ...SLEEP_SUBTYPE_OPTIONS] as const;
 
+function getSleepDateKey(rec: SleepRecord): string {
+  return getLocalDateKeyFromISO(rec.started_at);
+}
+
 function formatSleepSummary(sum?: SleepDailySummary): string {
   if (!sum) return '';
   const parts = [`当日共睡 ${formatDurationMin(sum.total_min)}`];
@@ -81,7 +85,7 @@ function SleepPage() {
         emptyDescription="记录入睡和醒来时间，帮你掌握宝宝的小睡间隔与夜觉节律。"
         deleteDialogTitle="确认删除这条睡眠记录？"
         deleteSuccessToast="睡眠记录已删除"
-        getDateKey={(rec) => getLocalDateKeyFromISO(rec.started_at)}
+        getDateKey={getSleepDateKey}
         formatDailySummary={formatSleepSummary}
         describeRow={describeSleep}
         formatDeleteDescription={(rec) =>

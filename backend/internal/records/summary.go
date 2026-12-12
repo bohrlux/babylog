@@ -152,7 +152,7 @@ func isHealthAscending(items []HealthRecord) bool {
 }
 
 // SummarizeByLocalDay 按指定本地时区将窗口快照内的五类照护记录统一聚合为本地自然日小计，
-// 供首页看板今日 KPI、多日趋势与 Excel 导出共用单一聚合口径；
+// 供首页看板今日 KPI、多日趋势、每日日志与 Excel 导出共用单一聚合口径；
 // 生长测量与出牙说明利用 UTC RFC3339 字典序等价时刻顺序的特性，内置按 (RecordedAt, ID) 升序决胜，不依赖调用方提前排序。
 func (s *WindowSnapshot) SummarizeByLocalDay(loc *time.Location) map[string]DailyWindowSummary {
 	result := make(map[string]DailyWindowSummary)
@@ -201,6 +201,7 @@ func (s *WindowSnapshot) SummarizeByLocalDay(loc *time.Location) map[string]Dail
 		day := result[key]
 		switch r.Subtype {
 		case HealthSubtypeTemperature:
+			day.Health.TempCount++
 			if r.TemperatureC != nil && (day.Health.MaxTempC == nil || *r.TemperatureC > *day.Health.MaxTempC) {
 				v := *r.TemperatureC
 				day.Health.MaxTempC = &v

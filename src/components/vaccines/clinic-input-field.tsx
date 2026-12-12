@@ -1,4 +1,5 @@
 import { Pin, X } from 'lucide-react';
+import { memo, useMemo } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
 import { QuickChip } from '@/components/ui/choice-controls';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -27,7 +28,7 @@ interface ClinicInputFieldProps {
  * 支持常去门诊自动回填提示、一键清空、去重后的默认/历史门诊胶囊点选，
  * 以及输入新社区门诊时顺手勾选「设为常去门诊」。
  */
-export function ClinicInputField({
+export const ClinicInputField = memo(function ClinicInputField({
   id,
   label,
   value,
@@ -42,7 +43,10 @@ export function ClinicInputField({
   onPinAsDefaultChange,
   onChange,
 }: ClinicInputFieldProps) {
-  const suggestions = buildClinicSuggestions(defaultClinicName, recentClinics);
+  const suggestions = useMemo(
+    () => buildClinicSuggestions(defaultClinicName, recentClinics),
+    [defaultClinicName, recentClinics],
+  );
   const trimmedValue = value.trim();
   const trimmedDefault = defaultClinicName.trim();
   const showPinToggle = Boolean(onPinAsDefaultChange && trimmedValue && trimmedValue !== trimmedDefault);
@@ -130,4 +134,4 @@ export function ClinicInputField({
       ) : null}
     </Field>
   );
-}
+});

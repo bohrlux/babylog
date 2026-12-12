@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { babyApiRequest } from '@/lib/baby-api';
+import { extractEntryGuardWarnings } from '@/lib/entry-guard';
 import { ApiError } from '@/lib/http';
 import { useAuthStore } from '@/stores/auth';
 
@@ -141,14 +142,14 @@ async function queryReceipt<T>(item: PendingSave): Promise<SaveReceipt<T> | null
   }
 }
 
-async function send<T>(item: PendingSave, firstAttempt = false): Promise<SaveReceipt<T>> {
+async function send<T>(item: PendingSave, firstAttempt = false, force = false): Promise<SaveReceipt<T>> {
   requireSameAccount(item.userId);
   expireGuard(item);
   try {
     const receipt =
       item.recordId === undefined
         ? await babyApiRequest<SaveReceipt<T>>(item.babyId, `/records/operations/${item.id}`, {
-            query: { expected_user_id: item.userId },
+            query: { expected_user_id: item.userId, ...(force ? { force: 'true' } : {}) },
             method: 'POST',
             body: { category: item.category, payload: item.payload },
             signal: AbortSignal.timeout(20_000),
@@ -157,6 +158,7 @@ async function send<T>(item: PendingSave, firstAttempt = false): Promise<SaveRec
             state: 'saved' as const,
             result: await babyApiRequest<T>(item.babyId, `/records/${item.category}/${item.recordId}`, {
               method: 'PUT',
+              query: force ? { force: 'true' } : undefined,
               body: item.payload,
               signal: AbortSignal.timeout(20_000),
             }),
@@ -171,8 +173,11 @@ async function send<T>(item: PendingSave, firstAttempt = false): Promise<SaveRec
     return receipt;
   } catch (error) {
     requireSameAccount(item.userId);
-    // 校验拒绝明确没有写入；认证、服务错误或响应丢失继续保留原操作，不能据此分配新标识。
-    if (firstAttempt && error instanceof ApiError && [400, 413, 415].includes(error.status)) {
+    // 校验拒绝与 Entry Guard 软确认（409）均明确未写入服务端；标记 rejected 允许用户修改或强制重提，其余异常继续保留原操作标识。
+    if (
+      (firstAttempt && error instanceof ApiError && [400, 413, 415].includes(error.status)) ||
+      extractEntryGuardWarnings(error)
+    ) {
       remember({ ...item, rejected: true });
       throw error;
     }
@@ -193,7 +198,9 @@ export async function protectedSave<T>(
   category: string,
   payload: unknown,
   recordId?: number,
+  options?: { readonly force?: boolean },
 ): Promise<T> {
+  const force = Boolean(options?.force);
   const userId = currentUserId();
   const key = scope(userId, babyId);
   if (inFlight.has(key)) throw new Error('正在保存，请稍候。');
@@ -219,7 +226,9 @@ export async function protectedSave<T>(
       ...(recordId === undefined ? {} : { recordId }),
     };
     if (!previous) remember(item);
-    const receipt = previous ? ((await queryReceipt<T>(item)) ?? (await send<T>(item))) : await send<T>(item, true);
+    const receipt = previous
+      ? ((await queryReceipt<T>(item)) ?? (await send<T>(item, false, force)))
+      : await send<T>(item, true, force);
     const result = consume(receipt);
     completed = true;
     return result;

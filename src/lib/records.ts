@@ -1,4 +1,5 @@
-import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query';
+import { type InfiniteData, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
 import { useActiveBabyId } from '@/lib/baby';
 import { babyApiRequest, invalidateBabyDomain, useBabyMutation, useBabyQuery } from '@/lib/baby-api';
 import type { RecordCategory } from '@/lib/categories';
@@ -169,14 +170,56 @@ interface ListResult<T, S> {
   daily_summaries: Record<string, S>;
 }
 
+type PredictionConfidence = 'high' | 'low';
+export type TemperaturePredictionMode = 'fever' | 'normal' | 'starter';
+export type MedicinePredictionPattern = 'cross_day_cycle' | 'intraday_alternation' | 'time_slot';
+type TimeSuggestionSource = 'habit_clock' | 'interval';
+
+export interface TimeSuggestion {
+  recorded_at: string;
+  label: string;
+  source: TimeSuggestionSource;
+}
+
 export interface MedicinePreset {
   name: string;
   dosage: string;
+  taken_today?: boolean;
+  group_done_today?: boolean;
+}
+
+interface MedicinePrediction {
+  name: string;
+  dosage: string;
+  confidence: PredictionConfidence;
+  reason: string;
+  pattern: MedicinePredictionPattern;
+}
+
+interface TemperaturePrediction {
+  value_c: number;
+  mode: TemperaturePredictionMode;
+  reason?: string;
+  presets: number[];
+  normal_baseline_c?: number;
 }
 
 export interface SolidFoodPreset {
   food: string;
   amount: string;
+}
+
+interface SolidPrediction {
+  food: string;
+  amount: string;
+  confidence: PredictionConfidence;
+  reason: string;
+}
+
+interface CareTitlePrediction {
+  title: string;
+  confidence: PredictionConfidence;
+  reason: string;
 }
 
 export interface SmartDefaults {
@@ -190,17 +233,39 @@ export interface SmartDefaults {
     last_breast_side: BreastSide | null;
     suggested_breast_side: BreastSide;
     recent_solids: SolidFoodPreset[];
+    suggested_subtype?: FeedingSubtype;
+    suggested_milk_ml?: number;
+    suggested_milk_reason?: string;
+    time_slot_frequent_milk_ml?: number[];
+    suggested_breast_duration_min?: number;
+    predicted_solid?: SolidPrediction;
+    ranked_solids?: SolidFoodPreset[];
+    time_suggestions?: Partial<Record<FeedingSubtype, TimeSuggestion[]>>;
   };
   sleep: {
     suggested_nap_min: number;
     suggested_night_min: number;
+    suggested_subtype?: SleepSubtype;
+    suggested_duration_min?: number;
+    suggested_duration_reason?: string;
+    nap_duration_presets?: number[];
+    night_duration_presets?: number[];
   };
   health: {
     last_temperature_c: number;
     recent_medicines: MedicinePreset[];
+    suggested_subtype?: 'temperature' | 'medicine';
+    temperature?: TemperaturePrediction;
+    predicted_medicine?: MedicinePrediction;
+    ranked_medicines?: MedicinePreset[];
+    time_suggestions?: Partial<Record<'temperature' | 'medicine', TimeSuggestion[]>>;
   };
   care: {
     recent_other_titles: string[];
+    suggested_subtype?: CareSubtype;
+    predicted_other?: CareTitlePrediction;
+    ranked_other_titles?: string[];
+    time_suggestions?: Partial<Record<CareSubtype, TimeSuggestion[]>>;
   };
 }
 
@@ -209,14 +274,18 @@ export type EditableRecord = {
 }[RecordCategory];
 
 export type SaveRecordRequest =
-  | { readonly category: 'feeding'; readonly id?: number; readonly payload: FeedingInput }
-  | { readonly category: 'sleep'; readonly id?: number; readonly payload: SleepInput }
-  | { readonly category: 'care'; readonly id?: number; readonly payload: CareInput }
-  | { readonly category: 'health'; readonly id?: number; readonly payload: HealthInput };
+  | { readonly category: 'feeding'; readonly id?: number; readonly payload: FeedingInput; readonly force?: boolean }
+  | { readonly category: 'sleep'; readonly id?: number; readonly payload: SleepInput; readonly force?: boolean }
+  | { readonly category: 'care'; readonly id?: number; readonly payload: CareInput; readonly force?: boolean }
+  | { readonly category: 'health'; readonly id?: number; readonly payload: HealthInput; readonly force?: boolean };
 
 export interface BatchCreateRecordsInput {
   readonly feedings: readonly FeedingInput[];
   readonly cares: readonly CareInput[];
+}
+
+interface BatchCreateRecordsVariables extends BatchCreateRecordsInput {
+  readonly force?: boolean;
 }
 
 interface BatchCreateRecordsResult {
@@ -346,7 +415,9 @@ async function fetchRecordList<C extends RecordCategory>(
 }
 
 async function saveRecord(babyId: number, req: SaveRecordRequest): Promise<RecordOf<RecordCategory>> {
-  const res = await protectedSave<{ record: RecordOf<RecordCategory> }>(babyId, req.category, req.payload, req.id);
+  const res = await protectedSave<{ record: RecordOf<RecordCategory> }>(babyId, req.category, req.payload, req.id, {
+    force: req.force,
+  });
   return res.record;
 }
 
@@ -357,7 +428,7 @@ async function deleteRecord(babyId: number, category: RecordCategory, id: number
 export function useSmartDefaultsQuery(enabled = true) {
   return useBabyQuery({
     queryKey: babyRecordDefaultsQueryKey,
-    queryFn: (babyId, signal) => babyApiRequest<SmartDefaults>(babyId, '/records/defaults', { signal }),
+    queryFn: (babyId, signal) => babyApiRequest<SmartDefaults>(babyId, '/records/defaults', { tz: true, signal }),
     enabled,
   });
 }
@@ -452,47 +523,71 @@ export function useDeleteRecordMutation() {
   });
 }
 
-/** 单事务批量创建喂养与护理记录，成功后统一刷新列表、智能默认值与首页看板缓存。 */
+/**
+ * 返回按宝宝作用域统一失效记录/看板/默认值缓存的稳定回调，
+ * 供批量补录等延后刷新会话在关闭、切娃或卸载时集中刷新，避免视图组件直接耦合 QueryClient。
+ */
+export function useInvalidateBabyRecords() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (babyId: number) => {
+      invalidateBabyDomain(queryClient, babyId, 'records');
+    },
+    [queryClient],
+  );
+}
+
+/**
+ * 单事务批量创建喂养与护理记录：
+ * 刻意不触发单次写入后的全量缓存失效，并返回实际落库的 babyId，
+ * 由批量补录会话在「保存并关闭」/ 关闭抽屉 / 切娃 / 卸载时经 useInvalidateBabyRecords 统一刷新一次。
+ */
 export function useBatchCreateRecordsMutation() {
   return useBabyMutation({
     networkMode: 'always',
-    mutationFn: (babyId, input: BatchCreateRecordsInput) =>
-      protectedSave<BatchCreateRecordsResult>(babyId, 'batch', input),
-    invalidate: 'records',
+    mutationFn: async (babyId, variables: BatchCreateRecordsVariables) => {
+      const { force, ...body } = variables;
+      const result = await protectedSave<BatchCreateRecordsResult>(babyId, 'batch', body, undefined, { force });
+      return { ...result, babyId };
+    },
   });
 }
 
 /**
  * 撤销单次批量补录生成的全部记录：
- * 逐条调用既有 DELETE 接口；对已删除（404）按幂等成功处理，若中途部分失败则保留未删项并仍刷新已生效缓存。
+ * 并发调用既有 DELETE 接口以压缩 RTT；对已删除（404）按幂等成功处理，若中途部分失败则保留未删项并反馈是否产生过生效删除与目标 babyId，
+ * 同样延后至批量补录会话关闭时统一失效背景缓存。
  */
 export function useUndoBatchRecordsMutation() {
   return useBabyMutation({
-    mutationFn: async (targetBabyId, targets: readonly BatchUndoTarget[], queryClient) => {
+    mutationFn: async (targetBabyId, targets: readonly BatchUndoTarget[]) => {
+      const settled = await Promise.allSettled(
+        targets.map((target) => deleteRecord(targetBabyId, target.category, target.id)),
+      );
+
       const remaining: BatchUndoTarget[] = [];
       let deletedAny = false;
       let firstError = '';
 
-      for (const target of targets) {
-        try {
-          await deleteRecord(targetBabyId, target.category, target.id);
+      settled.forEach((outcome, index) => {
+        const target = targets[index];
+        if (!target) return;
+        if (outcome.status === 'fulfilled') {
           deletedAny = true;
-        } catch (cause) {
-          if (cause instanceof ApiError && cause.status === 404) {
-            deletedAny = true;
-            continue;
-          }
-          remaining.push(target);
-          if (!firstError) {
-            firstError = cause instanceof Error ? cause.message : '撤销失败，请稍后重试';
-          }
+          return;
         }
-      }
+        const cause = outcome.reason;
+        if (cause instanceof ApiError && cause.status === 404) {
+          deletedAny = true;
+          return;
+        }
+        remaining.push(target);
+        if (!firstError) {
+          firstError = cause instanceof Error ? cause.message : '撤销失败，请稍后重试';
+        }
+      });
 
-      if (deletedAny) {
-        invalidateBabyDomain(queryClient, targetBabyId, 'records');
-      }
-      return { remaining, firstError };
+      return { remaining, firstError, deletedAny, babyId: targetBabyId };
     },
   });
 }

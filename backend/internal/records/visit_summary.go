@@ -10,8 +10,6 @@ import (
 	"github.com/nt1r/babylog/backend/internal/timeutil"
 )
 
-const feverThresholdC = 37.3
-
 // VisitTemperatureItem 表示就医速览窗口内的单次体温测量记录。
 type VisitTemperatureItem struct {
 	ID           int64   `json:"id"`
@@ -303,13 +301,13 @@ func (s *Store) BuildVisitSummary(
 
 	var latestWeightKg *float64
 	var latestWeightAt *string
-	if weightRec, err := s.latestGrowthMetric(ctx, babyID, growthMetricWeight); err != nil {
+	var growthHL GrowthHighlights
+	if err := s.readLatestGrowthMetrics(ctx, babyID, &growthHL); err != nil {
 		return nil, err
-	} else if weightRec != nil && weightRec.WeightKg != nil {
-		v := *weightRec.WeightKg
-		ts := weightRec.RecordedAt
-		latestWeightKg = &v
-		latestWeightAt = &ts
+	}
+	if growthHL.LatestWeightKg != nil {
+		latestWeightKg = growthHL.LatestWeightKg
+		latestWeightAt = growthHL.WeightRecordedAt
 	} else if birthWeightKg != nil {
 		v := *birthWeightKg
 		latestWeightKg = &v

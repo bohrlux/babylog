@@ -16,6 +16,7 @@
 | --- | --- | --- | --- |
 | 页面画布 | `--background` | `bg-background` | 浅色暖米白 / 深色柔和深森绿灰 |
 | 卡片与浮层表面 | `--card` / `--popover` | `bg-card` / `bg-popover` | 卡片、抽屉、下拉菜单前景承载面 |
+| 模态遮罩层 | `--overlay-scrim` | `bg-overlay-scrim` | 浅色深森绿半透 / 深色纯黑半透，供 Drawer/Dialog 遮罩复用 |
 | 主文字 | `--foreground` | `text-foreground` | 浅色深森绿墨色 / 深色柔暖象牙白 |
 | 次要文字 | `--muted-foreground` | `text-muted-foreground` | 辅助说明、时间戳、次级标签 |
 | 品牌主色 | `--primary` / `--primary-foreground` | `bg-primary` / `text-primary` | 鼠尾草绿，用于主按钮、焦点环、关键强调 |
@@ -74,7 +75,8 @@
 
 1. **基础 UI 原语与表单控件复用**：基础原语统一放在 `src/components/ui/`（基于 `@base-ui/react`、`react-day-picker` 与 `class-variance-authority`，配置见 [components.json](../components.json)）；新增表单与交互统一复用 [field.tsx](../src/components/ui/field.tsx)（`FieldLabel` `13px`）、[input.tsx](../src/components/ui/input.tsx)（默认 `text-base md:text-sm`，桌面紧凑覆写须带 `md:` 前缀，`type="number"` 自动隐藏原生微调箭头并拦截聚焦滚轮误改）、[checkbox.tsx](../src/components/ui/checkbox.tsx)、[date-picker.tsx](../src/components/ui/date-picker.tsx)（全端等宽 `YYYY-MM-DD`，桌面 `Popover` + 移动端嵌套 `Drawer`）、[time-picker.tsx](../src/components/ui/time-picker.tsx)（全端 24 小时制 `HH:mm`，桌面 `Popover` + 移动端嵌套 `Drawer`）、[date-time-input-row.tsx](../src/components/date-time-input-row.tsx)、[choice-controls.tsx](../src/components/ui/choice-controls.tsx)（`SegmentedControl` / `ChoiceCardButton` / `QuickChip`）、[info-popover.tsx](../src/components/ui/info-popover.tsx)（点击式帮助提示，桌面 `Popover` + 移动端嵌套 `Drawer`，用于收敛长段注意事项与说明文案）、[dialog.tsx](../src/components/ui/dialog.tsx)（通用模态弹窗）、[kbd.tsx](../src/components/ui/kbd.tsx)（快捷键徽标）、[alert.tsx](../src/components/ui/alert.tsx)（含 `size="compact"`）及 [collapsible.tsx](../src/components/ui/collapsible.tsx)（移动端视口统一使用 `svh`/`dvh`，基础禁令由 `scripts/lint-guardrails.sh` 自动校验）。
 2. **主题启动无闪烁**：主题模式（`light` / `dark` / `system`）由 [src/scripts/theme-boot-script.ts](../src/scripts/theme-boot-script.ts) 在 HTML 渲染前同步写入 `<html>` 与 `<meta name="theme-color">`。
-3. **品牌与动效**：
+3. **品牌、动效与合成器性能**：
    - UI 图标统一使用 `lucide-react`，线宽保持 `1.75–1.8`；
    - 品牌标识统一使用摇摇小木马（[BrandMark](../src/components/brand/brand-mark.tsx) / [public/favicon.svg](../public/favicon.svg)）；
-   - 所有装饰动效包裹在 `@media (prefers-reduced-motion: no-preference)` 中。
+   - 所有装饰动效包裹在 `@media (prefers-reduced-motion: no-preference)` 中；
+   - **移动端 60fps 合成器红线**：全屏遮罩（`Drawer` / `Dialog` / `AlertDialog`）与吸顶导航/底栏禁用 `backdrop-blur`（遮罩统一使用 `bg-overlay-scrim`，吸顶/底栏使用 `bg-background/95` + 细边框分层）；抽屉过渡仅限 `transform` / `opacity`（禁止在 `DrawerPopup` 上过渡 `height` / `filter` 或嵌套 `brightness` / `[interpolate-size:allow-keywords]`），底部抽屉须启用 `@base-ui/react/drawer` 的 `VirtualKeyboardProvider` 协同 iOS 软键盘；Hero 背景柔光使用 CSS `radial-gradient` 替代大面积 `blur-*` 滤镜；交互组件按具体属性收敛过渡（避免 `transition-all`，由 `scripts/lint-guardrails.sh` 自动拦截）。

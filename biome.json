@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
   "vcs": {
     "enabled": true,
     "clientKind": "git",
@@ -85,7 +85,7 @@
       }
     },
     {
-      "includes": ["src/components/**", "!src/components/quick-record/**", "!src/components/quick-record-drawer.tsx"],
+      "includes": ["src/components/**"],
       "linter": {
         "rules": {
           "style": {
@@ -94,8 +94,17 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@/components/quick-record/codecs/**"],
-                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入 quick-record 内部 codecs。"
+                    "group": ["@tanstack/react-query", "@/lib/baby-api"],
+                    "message": "视图组件禁止直接耦合 QueryClient 或 baby-api，请统一经 src/lib/* 领域 Hook 访问数据与缓存失效。"
+                  },
+                  {
+                    "group": [
+                      "@/components/quick-record/codecs/**",
+                      "@/components/batch-record/batch-codec",
+                      "@/components/growth/growth-codec",
+                      "@/components/vaccines/vaccine-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入其他特性内部 codec。"
                   }
                 ]
               }
@@ -105,7 +114,7 @@
       }
     },
     {
-      "includes": ["src/components/**", "!src/components/batch-record/**"],
+      "includes": ["src/components/quick-record/**", "src/components/quick-record-drawer.tsx"],
       "linter": {
         "rules": {
           "style": {
@@ -114,8 +123,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@/components/batch-record/batch-codec"],
-                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入 batch-record 内部 codec。"
+                    "group": ["@tanstack/react-query", "@/lib/baby-api"],
+                    "message": "视图组件禁止直接耦合 QueryClient 或 baby-api，请统一经 src/lib/* 领域 Hook 访问数据与缓存失效。"
+                  },
+                  {
+                    "group": [
+                      "@/components/batch-record/batch-codec",
+                      "@/components/growth/growth-codec",
+                      "@/components/vaccines/vaccine-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入其他特性内部 codec。"
                   }
                 ]
               }
@@ -125,7 +142,7 @@
       }
     },
     {
-      "includes": ["src/components/**", "!src/components/growth/**"],
+      "includes": ["src/components/batch-record/**"],
       "linter": {
         "rules": {
           "style": {
@@ -134,8 +151,16 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@/components/growth/growth-codec"],
-                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入 growth 内部 codec。"
+                    "group": ["@tanstack/react-query", "@/lib/baby-api"],
+                    "message": "视图组件禁止直接耦合 QueryClient 或 baby-api，请统一经 src/lib/* 领域 Hook 访问数据与缓存失效。"
+                  },
+                  {
+                    "group": [
+                      "@/components/quick-record/codecs/**",
+                      "@/components/growth/growth-codec",
+                      "@/components/vaccines/vaccine-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入其他特性内部 codec。"
                   }
                 ]
               }
@@ -145,7 +170,7 @@
       }
     },
     {
-      "includes": ["src/components/**", "!src/components/vaccines/**"],
+      "includes": ["src/components/growth/**"],
       "linter": {
         "rules": {
           "style": {
@@ -154,8 +179,44 @@
               "options": {
                 "patterns": [
                   {
-                    "group": ["@/components/vaccines/vaccine-codec"],
-                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入 vaccines 内部 codec。"
+                    "group": ["@tanstack/react-query", "@/lib/baby-api"],
+                    "message": "视图组件禁止直接耦合 QueryClient 或 baby-api，请统一经 src/lib/* 领域 Hook 访问数据与缓存失效。"
+                  },
+                  {
+                    "group": [
+                      "@/components/quick-record/codecs/**",
+                      "@/components/batch-record/batch-codec",
+                      "@/components/vaccines/vaccine-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入其他特性内部 codec。"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/components/vaccines/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["@tanstack/react-query", "@/lib/baby-api"],
+                    "message": "视图组件禁止直接耦合 QueryClient 或 baby-api，请统一经 src/lib/* 领域 Hook 访问数据与缓存失效。"
+                  },
+                  {
+                    "group": [
+                      "@/components/quick-record/codecs/**",
+                      "@/components/batch-record/batch-codec",
+                      "@/components/growth/growth-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入其他特性内部 codec。"
                   }
                 ]
               }
@@ -180,6 +241,7 @@
                 "patterns": [
                   {
                     "group": [
+                      "@tanstack/react-query",
                       "@/lib/auth",
                       "@/lib/baby",
                       "@/lib/baby-api",
@@ -192,7 +254,16 @@
                       "@/lib/vaccines",
                       "@/stores/**"
                     ],
-                    "message": "根级通用展示/容器组件须保持业务无关，请通过 props 或结构类型传入数据，禁止反向依赖业务域模块或 Store。"
+                    "message": "根级通用展示/容器组件须保持业务无关，请通过 props 或结构类型传入数据，禁止反向依赖业务域模块、QueryClient 或 Store。"
+                  },
+                  {
+                    "group": [
+                      "@/components/quick-record/codecs/**",
+                      "@/components/batch-record/batch-codec",
+                      "@/components/growth/growth-codec",
+                      "@/components/vaccines/vaccine-codec"
+                    ],
+                    "message": "跨特性共享的编解码规则应下沉至 src/lib/，禁止横向导入特性内部 codec。"
                   }
                 ]
               }

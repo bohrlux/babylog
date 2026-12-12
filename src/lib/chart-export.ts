@@ -19,12 +19,20 @@ const SVG_COLOR_ATTRS = ['fill', 'stroke', 'stop-color', 'color'] as const;
 
 /**
  * 利用离屏 1x1 Canvas 将任意现代 CSS 色值（含 Tailwind v4 OKLCH）规范化为标准 rgba(...)，
- * 确保独立 SVG data URL 在 Safari / Chrome / Firefox 及微信保存图片时均不丢失主题配色。
+ * 配合单次导出级缓存避免对大量 SVG 节点重复触发同步像素回读。
  */
-function normalizeCssColorToRgba(cssColor: string, probeCtx: CanvasRenderingContext2D | null): string {
+function normalizeCssColorToRgba(
+  cssColor: string,
+  probeCtx: CanvasRenderingContext2D | null,
+  colorCache: Map<string, string>,
+): string {
   const trimmed = cssColor.trim();
   if (!trimmed || trimmed === 'none' || trimmed === 'transparent' || trimmed.startsWith('url(')) {
     return trimmed;
+  }
+  const cached = colorCache.get(trimmed);
+  if (cached !== undefined) {
+    return cached;
   }
   if (!probeCtx) return trimmed;
   probeCtx.clearRect(0, 0, 1, 1);
@@ -33,25 +41,36 @@ function normalizeCssColorToRgba(cssColor: string, probeCtx: CanvasRenderingCont
   probeCtx.fillRect(0, 0, 1, 1);
   const data = probeCtx.getImageData(0, 0, 1, 1).data;
   const alpha = Math.round((data[3] / 255) * 1000) / 1000;
-  return `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
+  const normalized = `rgba(${data[0]}, ${data[1]}, ${data[2]}, ${alpha})`;
+  colorCache.set(trimmed, normalized);
+  return normalized;
 }
 
-/** 递归解析 CSS 自定义属性（var(--token)），支持嵌套变量与 fallback。 */
+/** 递归解析 CSS 自定义属性（var(--token)），支持嵌套变量、fallback 与导出级结果缓存。 */
 function resolveCssVarExpression(
   raw: string,
   rootStyle: CSSStyleDeclaration,
   probeCtx: CanvasRenderingContext2D | null,
+  colorCache: Map<string, string>,
   depth = 0,
 ): string {
+  if (depth === 0) {
+    const cached = colorCache.get(raw);
+    if (cached !== undefined) return cached;
+  }
   if (!raw.includes('var(') || depth > 5) {
-    return normalizeCssColorToRgba(raw, probeCtx);
+    return normalizeCssColorToRgba(raw, probeCtx, colorCache);
   }
   const replaced = raw.replace(/var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+))?\)/g, (_m, varName: string, fallback) => {
     const val = rootStyle.getPropertyValue(varName).trim();
     if (val) return val;
     return typeof fallback === 'string' ? fallback.trim() : '';
   });
-  return resolveCssVarExpression(replaced, rootStyle, probeCtx, depth + 1);
+  const resolved = resolveCssVarExpression(replaced, rootStyle, probeCtx, colorCache, depth + 1);
+  if (depth === 0) {
+    colorCache.set(raw, resolved);
+  }
+  return resolved;
 }
 
 function createProbeContext(): CanvasRenderingContext2D | null {
@@ -61,15 +80,24 @@ function createProbeContext(): CanvasRenderingContext2D | null {
   return probeCanvas.getContext('2d', { willReadFrequently: true });
 }
 
+function resolveThemeColor(
+  cssVar: string,
+  rootStyle: CSSStyleDeclaration,
+  probeCtx: CanvasRenderingContext2D | null,
+  colorCache: Map<string, string>,
+  fallback: string,
+): string {
+  const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
+  const resolved = resolveCssVarExpression(raw, rootStyle, probeCtx, colorCache);
+  return resolved || fallback;
+}
+
 /** 创建 1x1 探测上下文并解析主题 CSS 变量为标准 rgba(...) 色值，供图表与卡片存图共用。 */
 export function createThemeColorResolver(): (cssVar: string, fallback: string) => string {
   const probeCtx = createProbeContext();
   const rootStyle = window.getComputedStyle(document.documentElement);
-  return (cssVar: string, fallback: string) => {
-    const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
-    const resolved = resolveCssVarExpression(raw, rootStyle, probeCtx);
-    return resolved || fallback;
-  };
+  const colorCache = new Map<string, string>();
+  return (cssVar: string, fallback: string) => resolveThemeColor(cssVar, rootStyle, probeCtx, colorCache, fallback);
 }
 
 export function sanitizeExportFilename(raw: string): string {
@@ -101,15 +129,12 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
 
   const probeCtx = createProbeContext();
   const rootStyle = window.getComputedStyle(document.documentElement);
-  const resolveThemeColor = (cssVar: string, fallback: string) => {
-    const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
-    return resolveCssVarExpression(raw, rootStyle, probeCtx) || fallback;
-  };
+  const colorCache = new Map<string, string>();
 
-  const cardBg = resolveThemeColor('--card', '#ffffff');
-  const borderColor = resolveThemeColor('--border', '#e5e7eb');
-  const fgColor = resolveThemeColor('--foreground', '#1f2937');
-  const mutedFgColor = resolveThemeColor('--muted-foreground', '#6b7280');
+  const cardBg = resolveThemeColor('--card', rootStyle, probeCtx, colorCache, '#ffffff');
+  const borderColor = resolveThemeColor('--border', rootStyle, probeCtx, colorCache, '#e5e7eb');
+  const fgColor = resolveThemeColor('--foreground', rootStyle, probeCtx, colorCache, '#1f2937');
+  const mutedFgColor = resolveThemeColor('--muted-foreground', rootStyle, probeCtx, colorCache, '#6b7280');
   const fontFamily =
     window.getComputedStyle(document.body).fontFamily ||
     '"Geist Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
@@ -135,9 +160,9 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
     for (const attr of SVG_COLOR_ATTRS) {
       const rawAttr = cloneEl.getAttribute(attr);
       if (rawAttr?.includes('var(')) {
-        cloneEl.setAttribute(attr, resolveCssVarExpression(rawAttr, rootStyle, probeCtx));
+        cloneEl.setAttribute(attr, resolveCssVarExpression(rawAttr, rootStyle, probeCtx, colorCache));
       } else if (rawAttr?.includes('oklch(')) {
-        cloneEl.setAttribute(attr, normalizeCssColorToRgba(rawAttr, probeCtx));
+        cloneEl.setAttribute(attr, normalizeCssColorToRgba(rawAttr, probeCtx, colorCache));
       }
     }
 
@@ -145,7 +170,7 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
     if (tag === 'text' || tag === 'tspan') {
       const fill = computed.fill;
       if (fill && fill !== 'none') {
-        cloneEl.setAttribute('fill', normalizeCssColorToRgba(fill, probeCtx));
+        cloneEl.setAttribute('fill', normalizeCssColorToRgba(fill, probeCtx, colorCache));
       } else {
         cloneEl.setAttribute('fill', mutedFgColor);
       }
@@ -156,11 +181,11 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
       // 直接以计算描边色覆写非 url(...) 描边，确保亮/暗主题网格线与坐标轴还原一致。
       const rawStroke = cloneEl.getAttribute('stroke');
       if (!rawStroke?.startsWith('url(') && computed.stroke && computed.stroke !== 'none') {
-        cloneEl.setAttribute('stroke', normalizeCssColorToRgba(computed.stroke, probeCtx));
+        cloneEl.setAttribute('stroke', normalizeCssColorToRgba(computed.stroke, probeCtx, colorCache));
       }
       const rawFill = cloneEl.getAttribute('fill');
       if (!rawFill && computed.fill && computed.fill !== 'none') {
-        cloneEl.setAttribute('fill', normalizeCssColorToRgba(computed.fill, probeCtx));
+        cloneEl.setAttribute('fill', normalizeCssColorToRgba(computed.fill, probeCtx, colorCache));
       }
     }
 
@@ -174,7 +199,7 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
           const prop = rule.slice(0, colonIdx).trim();
           const val = rule.slice(colonIdx + 1).trim();
           if (val.includes('var(') || val.includes('oklch(')) {
-            return `${prop}: ${resolveCssVarExpression(val, rootStyle, probeCtx)}`;
+            return `${prop}: ${resolveCssVarExpression(val, rootStyle, probeCtx, colorCache)}`;
           }
           return rule;
         })
@@ -268,7 +293,7 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
       cursorY += legendLineHeight;
       let cursorX = padX;
       for (const item of row) {
-        const dotColor = resolveThemeColor(item.colorVar, fgColor);
+        const dotColor = resolveThemeColor(item.colorVar, rootStyle, probeCtx, colorCache, fgColor);
         ctx.fillStyle = dotColor;
         ctx.beginPath();
         ctx.arc(cursorX + 4.5, cursorY - 4, 4, 0, Math.PI * 2);

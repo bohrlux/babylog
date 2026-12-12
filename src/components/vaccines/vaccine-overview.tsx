@@ -221,7 +221,7 @@ export function VaccineOverview({
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full rounded-full bg-primary transition-all duration-300"
+                  className="h-full rounded-full bg-primary transition-[width] duration-300"
                   style={{ width: `${nipPercent}%` }}
                 />
               </div>
@@ -237,7 +237,7 @@ export function VaccineOverview({
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                   <div
-                    className="h-full rounded-full bg-health transition-all duration-300"
+                    className="h-full rounded-full bg-health transition-[width] duration-300"
                     style={{ width: `${optionalPercent}%` }}
                   />
                 </div>

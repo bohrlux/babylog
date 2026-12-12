@@ -54,6 +54,14 @@ _Avoid_: Medical record
 The physical development and milestone workspace (`/growth`, sharing `health_records` storage with subtypes `growth` and `teeth`) recording physical measurements (`生长`: weight, height, head circumference) and teething milestones (`长牙`).
 _Avoid_: 身高体重 (as a subtype label; use only for individual measurement fields)
 
+**Entry Guard**:
+A soft-confirmation safeguard on Daily Record creation and edits that flags suspected near-time duplicates, overlapping Sleep intervals, and numeric outliers for User confirmation without blocking legitimate exceptions.
+_Avoid_: Duplicate check, form validation, anomaly filter
+
+**Batch Backfill**:
+A continuous, single-timestamp backfill workflow for recording co-occurring Feeding (direct breastfeeding, bottle-fed breast milk, formula) and diaper Care entries atomically under a Baby Profile, with sticky date progression and per-point session undo.
+_Avoid_: Batch form, bulk import, mass entry (distinct from multi-dose Vaccine scheduling or completion)
+
 ### Summaries & Insights
 
 **Daily Summary**:
@@ -61,12 +69,16 @@ Per-local-calendar-day aggregate subtotals computed across all records of a cate
 _Avoid_: Page total, daily stats
 
 **Smart Defaults**:
-Habit-based starter suggestions derived from recent Daily Records (latest and top-3 frequent milk volumes, latest breastfeeding mode/duration, last breastfeeding side and suggested opposite side, recent solid foods with portions, median nap and night sleep durations, latest temperature, recent medicines with dosages, and recent custom care titles) plus the Baby Profile's default vaccination clinic (`default_clinic_name`), used to prefill entry forms and one-tap actions.
+Timezone-aware, habit- and sequence-based starter predictions derived from recent Daily Records (time-of-day milk volumes and frequent amounts, median direct breastfeeding duration and alternating side suggestion, solid food habits, learned sleep nap/night boundaries and time-slot durations, fever-aware vs. baseline temperature with dynamic presets, cross-day alternating/rotating and routine medicine predictions with today-taken flags, custom care routines, default subtype hints, and habitual/interval predicted time chips) plus the Baby Profile's default vaccination clinic (`default_clinic_name`), used to prefill entry forms and one-tap actions.
 _Avoid_: Presets, auto-fill cache
 
 **Dashboard Insights**:
 Timezone-aware overview combining today's care KPI summaries (including Health Observation for temperature and today's medicine), time-since-last-care indicators, multi-day feeding/sleep trends, Care Rhythm distribution, vaccine attention alerts/progress, and latest growth highlights.
 _Avoid_: Analytics, reports
+
+**Daily Log**:
+A read-only, timezone-aware single-day and multi-day review workspace (`/daily`, 「每日日志」) aggregating a Baby Profile's full-day summaries, all-day items (Growth measurements, teething, completed vaccines, untimed scheduled vaccines), unified chronological timeline (Daily Records and timed scheduled vaccines, with cross-midnight Sleep projected onto both involved days), and calendar activity/vaccine date markers.
+_Avoid_: Diary editor, journal notes, activity feed
 
 **Care Rhythm**:
 The distribution of Daily Records across five ordered local time-of-day slots: `清晨` (05:00–08:59), `上午` (09:00–11:59), `下午` (12:00–17:59), `傍晚` (18:00–20:59), and `夜间` (21:00–04:59).

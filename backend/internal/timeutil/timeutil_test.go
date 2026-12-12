@@ -14,6 +14,20 @@ func TestLoadLocation(t *testing.T) {
 		t.Fatalf("expected %s, got %s", DefaultTimezone, loc.String())
 	}
 
+	shanghaiLoc, err := LoadLocation(DefaultTimezone)
+	if err != nil || shanghaiLoc != loc {
+		t.Fatalf("expected cached default location pointer, got %p vs %p, err=%v", shanghaiLoc, loc, err)
+	}
+
+	ny1, err := LoadLocation("America/New_York")
+	if err != nil || ny1.String() != "America/New_York" {
+		t.Fatalf("expected America/New_York, got %v, err=%v", ny1, err)
+	}
+	ny2, err := LoadLocation("America/New_York")
+	if err != nil || ny2 != ny1 {
+		t.Fatalf("expected repeated LoadLocation to hit cache, got %p vs %p, err=%v", ny2, ny1, err)
+	}
+
 	utcLoc, err := LoadLocation("UTC")
 	if err != nil || utcLoc.String() != "UTC" {
 		t.Fatalf("expected UTC, got %v, err=%v", utcLoc, err)
@@ -30,6 +44,35 @@ func TestLoadLocation(t *testing.T) {
 		if _, err := LoadLocation(bad); err == nil {
 			t.Errorf("expected error for tz %q, got nil", bad)
 		}
+	}
+}
+
+func TestLoadLocationCacheCap(t *testing.T) {
+	locationCacheMu.Lock()
+	snapshot := make(map[string]*time.Location, len(locationCache))
+	for k, v := range locationCache {
+		snapshot[k] = v
+	}
+	locationCache = make(map[string]*time.Location, maxCachedLocations)
+	for i := range maxCachedLocations {
+		locationCache[time.Date(2026, 1, 1, 0, 0, i, 0, time.UTC).Format("20060102150405")] = time.UTC
+	}
+	locationCacheMu.Unlock()
+	t.Cleanup(func() {
+		locationCacheMu.Lock()
+		locationCache = snapshot
+		locationCacheMu.Unlock()
+	})
+
+	loc, err := LoadLocation("Europe/London")
+	if err != nil || loc.String() != "Europe/London" {
+		t.Fatalf("缓存满额后仍应正常解析合法时区 Europe/London，实际 loc=%v err=%v", loc, err)
+	}
+	locationCacheMu.RLock()
+	size := len(locationCache)
+	locationCacheMu.RUnlock()
+	if size != maxCachedLocations {
+		t.Fatalf("缓存条目不应突破上限 %d，实际 %d", maxCachedLocations, size)
 	}
 }
 

@@ -32,6 +32,7 @@ interface SegmentedControlProps<T extends string> {
   readonly onChange: (value: T) => void;
   readonly ariaLabel: string;
   readonly columns?: 2 | 3 | 4;
+  readonly disabled?: boolean;
 }
 
 /**
@@ -44,6 +45,7 @@ export function SegmentedControl<T extends string>({
   onChange,
   ariaLabel,
   columns,
+  disabled = false,
 }: SegmentedControlProps<T>) {
   const cols = columns ?? (options.length === 2 ? 2 : options.length === 4 ? 4 : 3);
   return (
@@ -62,10 +64,11 @@ export function SegmentedControl<T extends string>({
           <button
             key={item.value}
             type="button"
+            disabled={disabled}
             aria-pressed={active}
             onClick={() => onChange(item.value)}
             className={cn(
-              'flex h-8 cursor-pointer items-center justify-center rounded-lg px-2 text-[13px] font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
+              'flex h-8 cursor-pointer items-center justify-center rounded-lg px-2 text-[13px] font-medium whitespace-nowrap transition-[color,background-color,box-shadow] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50',
               active ? 'bg-card text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground',
             )}
           >
@@ -122,6 +125,8 @@ interface QuickChipProps {
   readonly disabled?: boolean;
   readonly tone?: ControlTone;
   readonly variant?: 'soft' | 'outline';
+  readonly ariaLabel?: string;
+  readonly ariaExpanded?: boolean;
   readonly onClick: () => void;
   readonly children: ReactNode;
   readonly className?: string;
@@ -136,6 +141,8 @@ export function QuickChip({
   disabled,
   tone = 'primary',
   variant = 'soft',
+  ariaLabel,
+  ariaExpanded,
   onClick,
   children,
   className,
@@ -144,7 +151,9 @@ export function QuickChip({
     <button
       type="button"
       disabled={disabled}
+      aria-label={ariaLabel}
       aria-pressed={active}
+      aria-expanded={ariaExpanded}
       onClick={onClick}
       className={cn(
         'inline-flex h-8 cursor-pointer items-center justify-center rounded-full border px-3 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 sm:h-7',

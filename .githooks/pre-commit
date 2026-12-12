@@ -28,9 +28,13 @@ fi
 # 始终执行轻量静态工程门禁（含防误提交与 OpenSpec 校验）
 pnpm lint:guardrails
 
-# 仅在前端、脚本或配置文件改动时跑 Biome 与 TypeScript 类型检查
-if printf '%s\n' "$staged" | grep -qE '^(src/|scripts/.*\.mjs$|package\.json|tsconfig\.json|biome\.json|vite\.config\.)'; then
+# 仅在 Biome 覆盖的前端、测试、脚本、工作流、OCR 规则与根 JSON/YAML 配置改动时跑 Biome 检查
+if printf '%s\n' "$staged" | grep -qE '^(src/|tests/|scripts/.*\.(mjs|json)$|\.github/.*\.ya?ml$|\.opencodereview/.*\.json$|[^/]+\.(json|ya?ml)$|vite\.config\.|vitest\.config\.)'; then
   pnpm lint:web
+fi
+
+# 仅在 TypeScript 源码、前端测试、编译配置或依赖清单改动时跑类型检查
+if printf '%s\n' "$staged" | grep -qE '^(src/|tests/|package\.json|tsconfig\.json|vite\.config\.|vitest\.config\.)'; then
   pnpm check
 fi
 

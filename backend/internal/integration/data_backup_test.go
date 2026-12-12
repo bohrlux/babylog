@@ -166,7 +166,7 @@ func TestBackupConcurrentSnapshotRestoreJourney(t *testing.T) {
 		close(started)
 		for i := 0; i < 12; i++ {
 			note := fmt.Sprintf("batch-%02d", i)
-			response, err := client.request(http.MethodPost, base+"/records/batch", map[string]any{
+			response, err := client.request(http.MethodPost, base+"/records/batch?force=true", map[string]any{
 				"feedings": []map[string]any{{"subtype": "formula", "amount_ml": 30, "recorded_at": "2026-11-23T01:01:00Z", "note": note}},
 				"cares":    []map[string]any{{"subtype": "bath", "recorded_at": "2026-11-23T01:01:00Z", "note": note}},
 			})

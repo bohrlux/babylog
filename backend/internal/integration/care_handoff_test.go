@@ -50,7 +50,7 @@ func TestCareHandoffWindow(t *testing.T) {
 	base := fmt.Sprintf("/api/babies/%d", babyID)
 	// 1. 十二小时起点为前一天14:00 UTC，包含起止边界且不包含未来。
 	for _, at := range []string{"2026-11-22T13:59:59Z", "2026-11-22T14:00:00Z", "2026-11-23T02:00:00Z", "2026-11-23T02:01:00Z"} {
-		client.require(t, "POST", base+"/records/feeding", map[string]any{"subtype": "formula", "amount_ml": 100, "recorded_at": at}, 201)
+		client.require(t, "POST", base+"/records/feeding?force=true", map[string]any{"subtype": "formula", "amount_ml": 100, "recorded_at": at}, 201)
 	}
 	for _, in := range []map[string]any{{"subtype": "medicine", "medicine_name": "合成药品", "medicine_dosage": "合成剂量", "recorded_at": "2026-11-22T16:00:00Z"}, {"subtype": "temperature", "temperature_c": 36.7, "recorded_at": "2026-11-22T16:00:00Z"}} {
 		client.require(t, "POST", base+"/records/health", in, 201)

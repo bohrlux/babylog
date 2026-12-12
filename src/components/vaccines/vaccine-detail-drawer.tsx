@@ -21,6 +21,7 @@ import {
   createEmptyDoseDetailDraft,
   type DoseDetailDraft,
   MAX_AGE_MONTHS,
+  resolveAgeMonthsDueDate,
   validateAndBuildDoseUpdate,
 } from '@/components/vaccines/vaccine-codec';
 import { VaccineKnowledgeSection } from '@/components/vaccines/vaccine-knowledge-section';
@@ -161,6 +162,11 @@ export function VaccineDetailDrawer({
   const active = renderedDose;
   const badgeMeta = active ? getAlertBadgeMeta(active.alert_state) : null;
   const isOptionalTemplate = Boolean(active?.template_code && active.category === 'optional');
+  const liveDefaultDueDate = active
+    ? active.deletable
+      ? (resolveAgeMonthsDueDate(birthDate, draft.ageMonths) ?? active.default_due_date)
+      : active.default_due_date
+    : '';
   const suggestedManufacturers = active ? getSuggestedManufacturers(active, allDoses) : [];
   const sameDaySite =
     active && draft.status === 'completed' && !active.route.includes('口服')
@@ -285,7 +291,7 @@ export function VaccineDetailDrawer({
                     <div className="flex items-center gap-2">
                       <DatePicker
                         id="vac-planned-date"
-                        value={draft.plannedDate || active.default_due_date}
+                        value={draft.plannedDate || liveDefaultDueDate}
                         ariaLabel="预计日期"
                         drawerTitle="预计接种日期"
                         onChange={(plannedDate) => patchDraft({ plannedDate })}
@@ -302,7 +308,7 @@ export function VaccineDetailDrawer({
                       ) : null}
                     </div>
                     <p className="text-xs text-muted-foreground tabular-nums">
-                      默认推算 {formatShortCnDate(active.default_due_date, today)}
+                      默认推算 {formatShortCnDate(liveDefaultDueDate, today)}
                     </p>
                   </Field>
                 </FieldGroup>
@@ -321,6 +327,7 @@ export function VaccineDetailDrawer({
                     timeClearable
                     dateValue={draft.scheduledDate}
                     timeValue={draft.scheduledTime}
+                    timeDefaultScrollTime="09:00"
                     onDateChange={(scheduledDate) => patchDraft({ scheduledDate })}
                     onTimeChange={(scheduledTime) => patchDraft({ scheduledTime })}
                   />

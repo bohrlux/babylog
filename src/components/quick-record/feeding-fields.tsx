@@ -1,6 +1,6 @@
 import type { FeedingFormState } from '@/components/quick-record/codecs/feeding';
 import { MilkAmountControl } from '@/components/quick-record/milk-amount-control';
-import { NumberStepperCard } from '@/components/quick-record/record-controls';
+import { AutoFillHintRow, NumberStepperCard } from '@/components/quick-record/record-controls';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ChoiceCardButton, QuickChip, SegmentedControl } from '@/components/ui/choice-controls';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
@@ -29,6 +29,7 @@ interface FeedingFieldsProps {
   readonly solidPresets: readonly SolidFoodPreset[];
   readonly lastBreastSide: BreastSide | null;
   readonly suggestedBreastSide: BreastSide;
+  readonly disabled?: boolean;
   readonly onChange: (patch: Partial<FeedingFormState>) => void;
 }
 
@@ -38,6 +39,7 @@ export function FeedingFields({
   solidPresets,
   lastBreastSide,
   suggestedBreastSide,
+  disabled = false,
   onChange,
 }: FeedingFieldsProps) {
   const currentMin = parseStrictInt(state.breastMinText) ?? 0;
@@ -50,6 +52,7 @@ export function FeedingFields({
           ariaLabel="喂养类型"
           options={FEEDING_SUBTYPE_OPTIONS}
           value={state.subtype}
+          disabled={disabled}
           onChange={(subtype) => onChange({ subtype })}
         />
       </div>
@@ -63,6 +66,7 @@ export function FeedingFields({
                 <ChoiceCardButton
                   key={item.value}
                   tone="feeding"
+                  disabled={disabled}
                   active={state.feedingMode === item.value}
                   onClick={() => onChange({ feedingMode: item.value })}
                 >
@@ -88,6 +92,7 @@ export function FeedingFields({
                     <ChoiceCardButton
                       key={side}
                       tone="feeding"
+                      disabled={disabled}
                       active={state.breastSide === side}
                       onClick={() => onChange({ breastSide: side })}
                     >
@@ -108,6 +113,7 @@ export function FeedingFields({
                   max={FEEDING_BOUNDS.breastMax}
                   step={FEEDING_BOUNDS.breastStep}
                   defaultValue={FEEDING_BOUNDS.breastDefault}
+                  disabled={disabled}
                   onChange={(breastMinText) => onChange({ breastMinText })}
                 />
                 <div className="flex flex-wrap gap-1.5">
@@ -115,6 +121,7 @@ export function FeedingFields({
                     <QuickChip
                       key={m}
                       tone="feeding"
+                      disabled={disabled}
                       active={currentMin === m}
                       onClick={() => onChange({ breastMinText: String(m) })}
                     >
@@ -125,30 +132,47 @@ export function FeedingFields({
               </div>
             </>
           ) : (
-            <MilkAmountControl
-              valueText={state.amountMLText}
-              onChange={(nextText) => onChange({ amountMLText: nextText })}
-              presets={frequentMilk}
-            />
+            <div className="space-y-2">
+              {state.milkHint ? <AutoFillHintRow text={state.milkHint} tone="muted" /> : null}
+              <MilkAmountControl
+                valueText={state.amountMLText}
+                disabled={disabled}
+                onChange={(nextText) => onChange({ amountMLText: nextText, milkHint: undefined })}
+                presets={frequentMilk}
+              />
+            </div>
           )}
         </div>
       ) : null}
 
       {state.subtype === 'formula' ? (
-        <MilkAmountControl
-          valueText={state.amountMLText}
-          onChange={(nextText) => onChange({ amountMLText: nextText })}
-          presets={frequentMilk}
-        />
+        <div className="space-y-2">
+          {state.milkHint ? <AutoFillHintRow text={state.milkHint} tone="muted" /> : null}
+          <MilkAmountControl
+            valueText={state.amountMLText}
+            disabled={disabled}
+            onChange={(nextText) => onChange({ amountMLText: nextText, milkHint: undefined })}
+            presets={frequentMilk}
+          />
+        </div>
       ) : null}
 
       {state.subtype === 'solid' ? (
         <div className="space-y-4">
           <Field>
             <FieldLabel htmlFor="solid-food-input">辅食内容</FieldLabel>
+            {state.solidAutoFillReason && state.solidFood.trim() ? (
+              <AutoFillHintRow
+                text={`已按习惯预填 · ${state.solidAutoFillReason}`}
+                disabled={disabled}
+                clearAriaLabel="清空自动填入的辅食与份量"
+                onClear={() => onChange({ solidFood: '', solidAmount: '', solidAutoFillReason: undefined })}
+              />
+            ) : null}
             <Input
               id="solid-food-input"
               value={state.solidFood}
+              disabled={disabled}
               placeholder="例如：高铁米粉、南瓜泥"
               onChange={(event) => {
                 const nextFood = event.target.value;
@@ -158,6 +182,7 @@ export function FeedingFields({
                   : undefined;
                 onChange({
                   solidFood: nextFood,
+                  solidAutoFillReason: undefined,
                   ...(matched ? { solidAmount: matched.amount } : {}),
                 });
               }}
@@ -167,12 +192,14 @@ export function FeedingFields({
                 <QuickChip
                   key={item.food}
                   tone="feeding"
+                  disabled={disabled}
                   active={state.solidFood === item.food}
                   onClick={() =>
                     // 主/副联动胶囊切换时同步覆写或清空份量，防止残留上一个辅食的旧份量。
                     onChange({
                       solidFood: item.food,
                       solidAmount: item.amount,
+                      solidAutoFillReason: undefined,
                     })
                   }
                 >
@@ -188,16 +215,18 @@ export function FeedingFields({
             <Input
               id="solid-amount-input"
               value={state.solidAmount}
+              disabled={disabled}
               placeholder="例如：半碗、30 g"
-              onChange={(event) => onChange({ solidAmount: event.target.value })}
+              onChange={(event) => onChange({ solidAmount: event.target.value, solidAutoFillReason: undefined })}
             />
             <div className="flex flex-wrap gap-1.5 pt-1">
               {SOLID_AMOUNT_PRESETS.map((amt) => (
                 <QuickChip
                   key={amt}
                   tone="feeding"
+                  disabled={disabled}
                   active={state.solidAmount === amt}
-                  onClick={() => onChange({ solidAmount: amt })}
+                  onClick={() => onChange({ solidAmount: amt, solidAutoFillReason: undefined })}
                 >
                   {amt}
                 </QuickChip>
@@ -212,6 +241,7 @@ export function FeedingFields({
                 <ChoiceCardButton
                   key={acc}
                   tone="feeding"
+                  disabled={disabled}
                   active={state.acceptance === acc}
                   onClick={() => onChange({ acceptance: state.acceptance === acc ? '' : acc })}
                 >

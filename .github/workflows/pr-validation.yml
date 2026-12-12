@@ -1,0 +1,608 @@
+name: PR Validation
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited]
+
+# 同 PR 事件串行执行，避免并发 run 同时查无历史评论并重复建评；
+# 禁用 cancel-in-progress，防止取消导致 Rulesets 必需检查停留在 cancelled 状态而阻塞合并。
+concurrency:
+  group: pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+# 顶层零权限，各作业按最小权限单独声明；全工作流严禁 actions/checkout 或执行 PR 代码。
+permissions: {}
+
+jobs:
+  validate-pr-title:
+    # 作业显示名对应分支保护 Rulesets 必需检查名，调整时须同步更新仓库 Rulesets。
+    name: Validate PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Validate semantic PR title
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            docs
+            style
+            refactor
+            perf
+            test
+            build
+            ci
+            chore
+            revert
+          scopes: |
+            web
+            ui
+            backend
+            auth
+            baby
+            records
+            health
+            growth
+            dashboard
+            vaccines
+            export
+            users
+            openspec
+            test
+            ci
+            workflows
+            pr
+            docker
+            release
+            docs
+            deps
+            deps-dev
+            governance
+            review
+          requireScope: false
+          # dev 采用 Squash and merge，PR 标题即最终提交信息（见 CONTRIBUTING.md），
+          # 单提交原始标题合并后不保留，无需校验单提交信息或强制与 PR 标题一致。
+          validateSingleCommit: false
+          validateSingleCommitMatchesPrTitle: false
+
+  check-commit-authors:
+    # 各触发类型一律执行，不按事件过滤：edited 时跳过会产生 skipped 结论覆盖既有 failure，
+    # 且 edited 包含修改 base 分支场景。
+    name: Verify commit author emails
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Check commit authors linked to GitHub
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // ===== 作者校验核心 =====
+            const ALLOWED_BOT_LOGINS = new Set(['dependabot[bot]', 'github-actions[bot]']);
+            const ALLOWED_BOT_EMAIL_RE = /^(?:\d+\+)?(?:dependabot|github-actions)\[bot\]@users\.noreply\.github\.com$/i;
+            const MAX_CELL_LENGTH = 120;
+
+            function isSameRepoReleaseMergePr(pr) {
+              const headRepo = pr?.head?.repo?.full_name;
+              const baseRepo = pr?.base?.repo?.full_name;
+              return Boolean(
+                headRepo &&
+                  baseRepo &&
+                  headRepo === baseRepo &&
+                  pr?.base?.ref === 'main' &&
+                  pr?.head?.ref === 'dev'
+              );
+            }
+
+            // 清洗并截断不可信提交元数据，防止外部 fork PR 在作者名或邮箱中注入 Markdown/HTML/@mention 或撑破评论表格。
+            function sanitizeInlineCell(value) {
+              const cleaned = String(value ?? '')
+                .replace(/[\r\n\t]+/g, ' ')
+                .replace(/[|`<>]/g, (ch) => ({ '|': '\\|', '`': "'", '<': '&lt;', '>': '&gt;' }[ch]))
+                .trim();
+              if (!cleaned) return '(empty)';
+              return cleaned.length > MAX_CELL_LENGTH ? `${cleaned.slice(0, MAX_CELL_LENGTH)}...` : cleaned;
+            }
+
+            function formatUnlinkedCommitRow(commit) {
+              const shortSha = sanitizeInlineCell(String(commit?.sha || '').slice(0, 7) || 'unknown');
+              const name = sanitizeInlineCell(commit?.commit?.author?.name || '(unknown)');
+              const email = sanitizeInlineCell(commit?.commit?.author?.email || '(unknown)');
+              return `| \`${shortSha}\` | \`${name}\` | \`${email}\` |`;
+            }
+
+            // 下方横幅为 scripts/ci/test-pr-body-validation.mjs 提取生产核心脚本的固定切片锚点，不得修改文案。
+            // ===== 评论包装 =====
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const prNumber = pr.number;
+            const marker = '<!-- pr-validation-author-check -->';
+
+            async function findExistingComment() {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: prNumber,
+                per_page: 100,
+              });
+              // 仅匹配 github-actions[bot] 自身评论，防止人工或外部 fork 评论携带 marker 误触发覆写。
+              return comments.find(
+                (c) =>
+                  c.user?.login === 'github-actions[bot]' &&
+                  typeof c.body === 'string' &&
+                  c.body.includes(marker)
+              );
+            }
+
+            const authorLogin = pr?.user?.login || '';
+            if (ALLOWED_BOT_LOGINS.has(authorLogin)) {
+              core.info(`自动化 Bot（${authorLogin}）发起的 PR，跳过提交作者邮箱校验并放行。`);
+              return;
+            }
+
+            if (isSameRepoReleaseMergePr(pr)) {
+              core.info('同仓 dev -> main Release PR（合入 dev 前已完成逐 PR 作者校验），直接放行。');
+              return;
+            }
+
+            // 全量分页拉取全部提交，避免单页 100 条漏检长 PR。
+            const commits = await github.paginate(github.rest.pulls.listCommits, {
+              owner,
+              repo,
+              pull_number: prNumber,
+              per_page: 100,
+            });
+
+            const unlinked = commits.filter((c) => {
+              if (c.author) return false;
+              const email = c.commit?.author?.email || '';
+              return !ALLOWED_BOT_EMAIL_RE.test(email);
+            });
+
+            const existing = await findExistingComment();
+
+            if (unlinked.length === 0) {
+              if (existing) {
+                const resolvedBody = [
+                  marker,
+                  '### ✅ 提交作者校验已通过',
+                  '',
+                  '历史未绑定邮箱的提交已修复，本评论由校验自动更新。',
+                ].join('\n');
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body: resolvedBody,
+                });
+              }
+              core.info('所有提交的作者邮箱均已绑定 GitHub 账号。');
+              return;
+            }
+
+            const details = unlinked.map(formatUnlinkedCommitRow).join('\n');
+
+            const body = [
+              marker,
+              '### ⚠️ 提交作者校验未通过',
+              '',
+              '以下提交的作者邮箱**未绑定任何 GitHub 账号**，无法建立准确的提交者归属与审计记录：',
+              '',
+              '| 提交 | 作者 | 邮箱 |',
+              '|:-----|:-----|:-----|',
+              details,
+              '',
+              '**修复方式：**',
+              '1. 将该邮箱添加到你的 GitHub 账号：https://github.com/settings/emails',
+              '2. 或将本地 git 配置改为已绑定 GitHub 的邮箱：',
+              '   ```bash',
+              '   git config user.name "你的 GitHub 用户名"',
+              '   git config user.email "your-github-email@example.com"',
+              '   ```',
+              '3. 修订提交并强推特性分支：',
+              '   ```bash',
+              `   git rebase -i HEAD~${commits.length} # 将未绑定邮箱的提交标记为 edit，修正作者后 continue`,
+              '   git push --force-with-lease',
+              '   ```',
+              '',
+              '*推送后本校验会自动重新运行。*',
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner,
+                repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: prNumber,
+                body,
+              });
+            }
+
+            core.setFailed(`${unlinked.length} 个提交的作者邮箱未绑定 GitHub 账号，修复方式见 PR 评论。`);
+
+  validate-pr-body:
+    name: Validate PR body
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Validate PR body against template
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // ===== 校验核心 =====
+            // 规则集锚定 .github/PULL_REQUEST_TEMPLATE.md 的结构要素，两者是机器契约：
+            // 模板改版（段名/checkbox 数/表格列）必须同步本段规则并复跑回归，见 AGENTS.md。
+            const EXPECTED_SECTIONS = [
+              '变更类型',
+              '影响范围',
+              '破坏性变更',
+              '变更目的',
+              '解决方案',
+              '测试情况',
+              'Changelog',
+              '提交前确认',
+            ];
+
+            const ALLOWED_BOT_LOGINS = new Set(['dependabot[bot]']);
+
+            // 识别可豁免 8 段模板校验的自动化/发版 PR（同仓校验防止 fork 冒充 dev -> main）。
+            function evaluatePrBodyExemption(pr) {
+              const login = pr?.user?.login || '';
+              if (ALLOWED_BOT_LOGINS.has(login)) {
+                return {
+                  exempt: true,
+                  reason: `自动化依赖升级 Bot（${login}）发起的 PR，豁免 8 段正文模板校验并直接放行。`,
+                };
+              }
+              const headRepo = pr?.head?.repo?.full_name;
+              const baseRepo = pr?.base?.repo?.full_name;
+              if (
+                headRepo &&
+                baseRepo &&
+                headRepo === baseRepo &&
+                pr?.base?.ref === 'main' &&
+                pr?.head?.ref === 'dev'
+              ) {
+                return {
+                  exempt: true,
+                  reason: '同仓 dev -> main Release PR（正文取自 CHANGELOG.md），豁免 8 段正文模板校验并直接放行。',
+                };
+              }
+              return { exempt: false, reason: '' };
+            }
+
+            // 剥除 fenced code block：作者可能在自由文本段贴模板示例或日志，其中的 ## 与 checkbox 不参与判定。
+            function stripFences(text) {
+              const out = [];
+              let fenceChar = '';
+              let fenceLen = 0;
+              for (const line of text.split('\n')) {
+                if (!fenceChar) {
+                  // 按 CommonMark §4.5 区分反引号围栏（信息串不得再含反引号，防止单行 ```cmd``` 被误判为未闭合围栏）与波浪线围栏。
+                  const open = line.match(/^\s*(`{3,})[^`]*$/) || line.match(/^\s*(~{3,}).*$/);
+                  if (open) {
+                    fenceChar = open[1][0];
+                    fenceLen = open[1].length;
+                    continue;
+                  }
+                  out.push(line);
+                } else {
+                  const closeRe = new RegExp(`^\\s*${fenceChar}{${fenceLen},}\\s*$`);
+                  if (closeRe.test(line)) {
+                    fenceChar = '';
+                    fenceLen = 0;
+                  }
+                }
+              }
+              return out.join('\n');
+            }
+
+            // 按 ## 标题切段（### 不算段边界；使用无原型对象防止 ## constructor / ## toString 碰撞崩溃）。
+            function splitSections(body) {
+              const sections = Object.create(null);
+              let current = null;
+              for (const line of body.split('\n')) {
+                const m = line.match(/^## (.*?)\s*$/);
+                if (m) {
+                  current = m[1].trim();
+                  if (!(current in sections)) sections[current] = [];
+                } else if (current) {
+                  sections[current].push(line);
+                }
+              }
+              return sections;
+            }
+
+            function sectionText(sections, name) {
+              return (sections[name] || []).join('\n').trim();
+            }
+
+            // 按非转义竖线拆解 Markdown 表格单元格（忽略单元格内转义的 \|），防止列偏移绕过 R7/R8。
+            function splitTableCells(row) {
+              let s = row.trim();
+              if (s.startsWith('|')) s = s.slice(1);
+              const cells = [];
+              let cur = '';
+              for (let i = 0; i < s.length; i += 1) {
+                if (s[i] === '\\' && i + 1 < s.length && s[i + 1] === '|') {
+                  cur += '|';
+                  i += 1;
+                } else if (s[i] === '|') {
+                  cells.push(cur.trim());
+                  cur = '';
+                } else {
+                  cur += s[i];
+                }
+              }
+              if (cur.trim() !== '') cells.push(cur.trim());
+              return cells;
+            }
+
+            // 段内 checkbox 行计数（模板用 `- [ ]`，容忍 `* [ ]`；blockquote 前缀不计入）。
+            function checkboxStats(text) {
+              const all = text.match(/^\s*[-*] \[( |x|X)\]/gm) || [];
+              const checked = text.match(/^\s*[-*] \[(x|X)\]/gm) || [];
+              return { total: all.length, checked: checked.length };
+            }
+
+            function validatePrBody(rawBody) {
+              const violations = [];
+              const advisories = [];
+              const add = (list, rule, message) => list.push({ rule, message });
+
+              // 预处理：统一换行符，先剥 fenced block，再剥 HTML 注释（模板提示注释不视作实质内容）。
+              const normalized = String(rawBody || '').replace(/\r\n?/g, '\n');
+              const body = stripFences(normalized).replace(/<!--[\s\S]*?-->/g, '');
+              const sections = splitSections(body);
+
+              // R1 段落完整性（blocking）：8 个模板段全部存在。
+              for (const name of EXPECTED_SECTIONS) {
+                if (!(name in sections)) {
+                  add(
+                    violations,
+                    'R1-段落完整性',
+                    `缺少段落「## ${name}」。请按 PR 模板补全（模板见 .github/PULL_REQUEST_TEMPLATE.md）。`
+                  );
+                }
+              }
+
+              // R2 变更类型至少勾选一项（blocking）。
+              const cbType = checkboxStats(sectionText(sections, '变更类型'));
+              if ('变更类型' in sections && cbType.checked === 0) {
+                add(
+                  violations,
+                  'R2-变更类型未勾选',
+                  '「## 变更类型」段没有任何勾选项。请在 7 个选项中勾选 PR 的变更类型。'
+                );
+              }
+
+              // R3 变更类型互斥（advisory）：多选理由无法机判，仅做评论提示。
+              if ('变更类型' in sections && cbType.checked > 1) {
+                add(
+                  advisories,
+                  'R3-变更类型互斥',
+                  `「## 变更类型」勾选了 ${cbType.checked} 项。模板约定只选择一种类型；如确属多类型混合变更，建议拆分为多个 PR，或在「变更目的」中说明多选理由。`
+                );
+              }
+
+              // R4 影响范围至少勾选一项（blocking）。
+              const cbScope = checkboxStats(sectionText(sections, '影响范围'));
+              if ('影响范围' in sections && cbScope.checked === 0) {
+                add(
+                  violations,
+                  'R4-影响范围未勾选',
+                  '「## 影响范围」段没有任何勾选项。请勾选后端 / 前端 / 跨端契约 / OpenSpec 规格 / 文档模板 CI 中的一项或多项。'
+                );
+              }
+
+              // R5 破坏性变更联动（blocking）：勾选破坏性变更时变更目的必须非空。
+              const cbBreaking = checkboxStats(sectionText(sections, '破坏性变更'));
+              if ('破坏性变更' in sections && cbBreaking.checked > 0 && sectionText(sections, '变更目的') === '') {
+                add(
+                  violations,
+                  'R5-破坏性变更联动',
+                  '已勾选破坏性变更，但「## 变更目的」段为空。按模板要求，需在变更目的中说明影响与迁移方式。'
+                );
+              }
+
+              // R6 自由文本段非空（blocking）：剥注释剥 fence 后仅空白即判空。
+              for (const name of ['变更目的', '解决方案', '测试情况']) {
+                if (name in sections && sectionText(sections, name) === '') {
+                  add(
+                    violations,
+                    `R6-${name}为空`,
+                    `「## ${name}」段没有实质内容。请删除段内残留的提示注释并填写实际内容。`
+                  );
+                }
+              }
+
+              // R7 Changelog 表格（blocking）：表格存在且至少一行数据行的 Changelog 列非空且非占位符。
+              if ('Changelog' in sections) {
+                const text = sectionText(sections, 'Changelog');
+                const rows = text.split('\n').filter((l) => l.trim().startsWith('|'));
+                const sepIdx = rows.findIndex((l) => /^\|(?:\s*:?-{1,}:?\s*\|)+\s*$/.test(l.trim()));
+                if (rows.length < 3 || sepIdx < 1 || sepIdx >= rows.length - 1) {
+                  add(
+                    violations,
+                    'R7-Changelog表格',
+                    '「## Changelog」段缺少有效的 Changelog 表格（表头 + 分隔行 + 数据行）。请按模板补全。'
+                  );
+                } else {
+                  const dataRows = rows.slice(sepIdx + 1);
+                  const filled = dataRows.some((l) => {
+                    const cells = splitTableCells(l);
+                    return cells.length >= 2 && cells[1] !== '' && cells[1] !== '—';
+                  });
+                  if (!filled) {
+                    add(
+                      violations,
+                      'R7-Changelog表格',
+                      '「## Changelog」表格没有填写任何数据行（Changelog 列全空）。请填写变更摘要。'
+                    );
+                  }
+                  // Related issues 列允许留空或占位「—」；但若出现关闭词则必须全部配齐 #<issue号>（支持可选 owner/repo#N）。
+                  const badKeywordCell = dataRows.some((l) => {
+                    const cells = splitTableCells(l);
+                    if (cells.length < 3) return false;
+                    const col = cells[2];
+                    const keywordMatches = col.match(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b/gi) || [];
+                    if (keywordMatches.length === 0) return false;
+                    const validMatches =
+                      col.match(
+                        /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#\d+\b/gi
+                      ) || [];
+                    return validMatches.length < keywordMatches.length;
+                  });
+                  if (badKeywordCell) {
+                    add(
+                      violations,
+                      'R8-关联issue关键词',
+                      'Changelog 表 Related issues 列的 Closes/Fixes/Resolves 关键词未完整关联到具体 issue，请补全为「Closes #<issue号>」格式，否则合并时不会自动关闭对应 Issue；无关联 issue 时请留空或写「—」。'
+                    );
+                  }
+                }
+              }
+
+              // R8 全文级关键词合法性（blocking）：同行出现关闭词 + # 但缺少数字编号（限定同行空白 [ \t]+，避免段尾英文词跨行命中下段 ## 标题）。
+              const malformedKeyword =
+                /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#(?!\d)/i.test(
+                  body
+                );
+              if (malformedKeyword) {
+                add(
+                  violations,
+                  'R8-关联issue关键词',
+                  '正文中出现「Closes/Fixes/Resolves #」但后面没有 issue 号。请补全为「Closes #<issue号>」格式（GitHub 原生关闭词），或删除该关键词。'
+                );
+              }
+
+              // R9 提交前确认段（blocking 弱）：段存在且至少保留 1 个 checkbox（不机判勾选真伪）。
+              if ('提交前确认' in sections) {
+                const cbConfirm = checkboxStats(sectionText(sections, '提交前确认'));
+                if (cbConfirm.total === 0) {
+                  add(
+                    violations,
+                    'R9-提交前确认',
+                    '「## 提交前确认」段的确认项被全部删除。请按模板恢复确认项清单。'
+                  );
+                }
+              }
+
+              return { violations, advisories };
+            }
+
+            // 下方横幅为 scripts/ci/test-pr-body-validation.mjs 提取生产核心脚本的固定切片锚点，不得修改文案。
+            // ===== 评论包装 =====
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const prNumber = pr.number;
+            const marker = '<!-- pr-validation-body-check -->';
+
+            // 全量分页查询历史评论，仅匹配 github-actions[bot] 自身评论以避免重复建评或被外部评论冒充。
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: prNumber,
+              per_page: 100,
+            });
+            const existing = comments.find(
+              (c) =>
+                c.user?.login === 'github-actions[bot]' &&
+                typeof c.body === 'string' &&
+                c.body.includes(marker)
+            );
+
+            async function upsertComment(commentBody) {
+              if (existing) {
+                await github.rest.issues.updateComment({
+                  owner,
+                  repo,
+                  comment_id: existing.id,
+                  body: commentBody,
+                });
+              } else {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: prNumber,
+                  body: commentBody,
+                });
+              }
+            }
+
+            const exemption = evaluatePrBodyExemption(pr);
+            if (exemption.exempt) {
+              if (existing) {
+                await upsertComment(
+                  [marker, '### ✅ PR 正文校验已通过（自动豁免）', '', exemption.reason].join('\n')
+                );
+              }
+              core.info(exemption.reason);
+              return;
+            }
+
+            const { violations, advisories } = validatePrBody(pr.body);
+
+            if (violations.length === 0) {
+              for (const a of advisories) {
+                core.info(`提醒（不影响结论）：${a.rule}——${a.message}`);
+              }
+              if (existing || advisories.length > 0) {
+                const bodyLines = [marker, '### ✅ PR 正文校验已通过', ''];
+                if (existing) bodyLines.push('历史违规已修复，本评论由校验自动更新。', '');
+                if (advisories.length > 0) {
+                  bodyLines.push(
+                    '以下为提醒级事项，不影响合并：',
+                    '',
+                    advisories.map((a) => `- **${a.rule}**：${a.message}`).join('\n'),
+                    ''
+                  );
+                }
+                await upsertComment(bodyLines.join('\n'));
+              }
+              core.info('PR 正文符合模板要求。');
+              return;
+            }
+
+            // 失败评论仅引用规则名与固定指引，不回贴正文原文以防 Markdown 注入。
+            const templateUrl = `https://github.com/${owner}/${repo}/blob/dev/.github/PULL_REQUEST_TEMPLATE.md`;
+            const failureItems = violations.map((v) => `- **${v.rule}**：${v.message}`).join('\n');
+            const bodyLines = [
+              marker,
+              '### ⚠️ PR 正文校验未通过',
+              '',
+              `以下 ${violations.length} 处不符合 [PR 模板](${templateUrl}) 要求：`,
+              '',
+              failureItems,
+            ];
+            if (advisories.length > 0) {
+              bodyLines.push(
+                '',
+                '---',
+                '',
+                '**提醒级事项（不影响本检查结论）：**',
+                '',
+                advisories.map((a) => `- **${a.rule}**：${a.message}`).join('\n')
+              );
+            }
+            bodyLines.push(
+              '',
+              '**修复方式：** 编辑 PR 正文（PR 首页右上角 Edit），按上述条目补全后保存；推送或编辑后本校验会自动重新运行。'
+            );
+            await upsertComment(bodyLines.join('\n'));
+
+            core.setFailed(`${violations.length} 处正文不符合 PR 模板要求，修复方式见 PR 评论。`);

@@ -2,6 +2,7 @@ import { type QueryClient, type QueryKey, useMutation, useQuery, useQueryClient 
 import { ApiError, apiRequest } from '@/lib/http';
 import {
   babiesQueryKey,
+  babyDailyLogQueryKey,
   babyDashboardQueryKey,
   babyDashboardSummaryQueryKey,
   babyRecordDefaultsQueryKey,
@@ -63,16 +64,20 @@ export function invalidateBabyDomain(queryClient: QueryClient, babyId: number, s
       void queryClient.invalidateQueries({ queryKey: babyRecordsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyRecordDefaultsQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyDashboardQueryKey(babyId) });
+      void queryClient.invalidateQueries({ queryKey: babyDailyLogQueryKey(babyId) });
       return;
     case 'vaccines':
       void queryClient.invalidateQueries({ queryKey: babyVaccinesQueryKey(babyId) });
+      void queryClient.invalidateQueries({ queryKey: babyDailyLogQueryKey(babyId) });
       return;
     case 'vaccines-catalog':
       void queryClient.invalidateQueries({ queryKey: babyVaccinesQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyVaccineCatalogQueryKey(babyId) });
+      void queryClient.invalidateQueries({ queryKey: babyDailyLogQueryKey(babyId) });
       return;
     case 'vaccines-clinic': {
       void queryClient.invalidateQueries({ queryKey: babyVaccinesQueryKey(babyId) });
+      void queryClient.invalidateQueries({ queryKey: babyDailyLogQueryKey(babyId) });
       const userId = useAuthStore.getState().user?.id ?? null;
       if (userId !== null) {
         void queryClient.invalidateQueries({ queryKey: babiesQueryKey(userId) });
@@ -82,6 +87,7 @@ export function invalidateBabyDomain(queryClient: QueryClient, babyId: number, s
     case 'baby-profile':
       void queryClient.invalidateQueries({ queryKey: babyVaccinesQueryKey(babyId) });
       void queryClient.invalidateQueries({ queryKey: babyDashboardQueryKey(babyId) });
+      void queryClient.invalidateQueries({ queryKey: babyDailyLogQueryKey(babyId) });
       return;
   }
 }

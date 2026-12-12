@@ -1,27 +1,26 @@
-import type { QuickRecordDraft } from '@/components/quick-record/codecs/draft';
-import { buildQuickRecordSubmission } from '@/components/quick-record/codecs/draft';
 import { fetchSession, type User } from '@/lib/auth';
 import { babyApiRequest } from '@/lib/baby-api';
+import { extractEntryGuardWarnings } from '@/lib/entry-guard';
 import { ApiError, apiRequest } from '@/lib/http';
 import { lockOfflineQueue, OFFLINE_ACCOUNT_KEY } from '@/lib/offline-access';
 import type { SaveRecordRequest } from '@/lib/records';
 
 type QueueStatus = 'queued' | 'unknown' | 'rejected' | 'saved' | 'removed' | 'expired';
-interface QueueEntry {
+interface QueueEntry<TDraft = unknown> {
   id: string;
   babyId: number;
-  draft: QuickRecordDraft;
+  draft: TDraft;
   request: SaveRecordRequest;
   status: QueueStatus;
   message: string;
   createdAt: number;
 }
-interface OfflineProfile {
+interface OfflineProfile<TDraft = unknown> {
   version: 1;
   userId: number;
   username: string;
   babies: { id: number; nickname: string }[];
-  entries: QueueEntry[];
+  entries: QueueEntry<TDraft>[];
 }
 const pointer = OFFLINE_ACCOUNT_KEY;
 const prefix = 'babylog-offline-queue-v1:';
@@ -38,11 +37,11 @@ function locked<T>(work: () => Promise<T> | T): Promise<T> {
   supported();
   return navigator.locks.request(lock, work);
 }
-function read(userId: number): OfflineProfile | null {
+function read<TDraft = unknown>(userId: number): OfflineProfile<TDraft> | null {
   const raw = localStorage.getItem(prefix + userId);
   if (!raw) return null;
   try {
-    const profile = JSON.parse(raw) as OfflineProfile;
+    const profile = JSON.parse(raw) as OfflineProfile<TDraft>;
     if (
       profile.version !== 1 ||
       profile.userId !== userId ||
@@ -66,7 +65,7 @@ function read(userId: number): OfflineProfile | null {
     throw new Error('本机暂存格式无法读取，已停止写入；请保留浏览器数据并联系维护者。');
   }
 }
-function write(profile: OfflineProfile) {
+function write<TDraft>(profile: OfflineProfile<TDraft>) {
   const text = JSON.stringify(profile);
   if (profile.entries.length > 100 || text.length * 2 > 512 * 1024)
     throw new Error('本机暂存已满，请先同步并清理已处理记录。当前输入尚未暂存。');
@@ -79,12 +78,12 @@ function write(profile: OfflineProfile) {
 }
 
 /** 读取明确解锁的本机账号，绝不把本地标记设置为服务端认证会话。 */
-export function readOfflineProfile(): OfflineProfile | null {
+export function readOfflineProfile<TDraft = unknown>(): OfflineProfile<TDraft> | null {
   const raw = localStorage.getItem(pointer);
   if (!raw) return null;
   const id = Number(raw);
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error('本机账号标记无效，请在线登录后重新开启。');
-  return read(id);
+  return read<TDraft>(id);
 }
 
 async function authenticatedUser(expected: number): Promise<User> {
@@ -136,21 +135,24 @@ export async function disableOfflineQueue(userId: number) {
   });
 }
 
-/** 复用正式表单 codec，仅接收支持范围内新增；返回成功意味着本机持久化已完成。 */
-export async function enqueueOfflineRecord(babyId: number, draft: QuickRecordDraft, replaceId?: string) {
+/** 接收已由正式表单 codec 构建好的载荷，仅接收支持范围内新增；返回成功意味着本机持久化已完成。 */
+export async function enqueueOfflineRecord<TDraft>(
+  babyId: number,
+  draft: TDraft,
+  request: SaveRecordRequest,
+  replaceId?: string,
+) {
   const original = readOfflineProfile();
   if (!original) throw new Error('请先在线开启本机暂存。');
-  const built = buildQuickRecordSubmission(draft, { mode: 'create', category: draft.category });
-  if (!built.ok) throw new Error(built.error);
   if (
-    built.request.id !== undefined ||
-    !['feeding', 'care', 'health'].includes(built.request.category) ||
-    (built.request.category === 'health' && !['temperature', 'medicine'].includes(built.request.payload.subtype))
+    request.id !== undefined ||
+    !['feeding', 'care', 'health'].includes(request.category) ||
+    (request.category === 'health' && !['temperature', 'medicine'].includes(request.payload.subtype))
   )
     throw new Error('本机暂存仅支持喂养、护理、体温和用药新增。');
   await locked(() => {
     assertUnlocked(original.userId);
-    const profile = readOfflineProfile();
+    const profile = readOfflineProfile<TDraft>();
     if (!profile) throw new Error('请先在线开启本机暂存。');
     if (!profile.babies.some((b) => b.id === babyId)) throw new Error('此宝宝尚未在本机初始化。');
     if (replaceId) {
@@ -163,7 +165,7 @@ export async function enqueueOfflineRecord(babyId: number, draft: QuickRecordDra
       id: `${Date.now()}-${crypto.randomUUID()}`,
       babyId,
       draft,
-      request: built.request,
+      request,
       status: 'queued',
       message: '仅保存在此浏览器，尚未同步',
       createdAt: Date.now(),
@@ -250,9 +252,12 @@ export async function syncOfflineQueue(): Promise<void> {
             signal: AbortSignal.timeout(20_000),
           });
         } catch (error) {
-          if (firstAttempt && error instanceof ApiError && [400, 413, 415].includes(error.status)) {
+          if (
+            (firstAttempt && error instanceof ApiError && [400, 413, 415].includes(error.status)) ||
+            extractEntryGuardWarnings(error)
+          ) {
             entry.status = 'rejected';
-            entry.message = error.message;
+            entry.message = error instanceof Error ? error.message : '请求被拒绝，请修正后重试';
             write(profile);
             continue;
           }

@@ -25,7 +25,9 @@ function RootComponent() {
   const syncSystemTheme = usePreferencesStore((state) => state.syncSystemTheme);
 
   useEffect(() => {
-    void restoreSession();
+    if (!useAuthStore.getState().initialized) {
+      void restoreSession();
+    }
   }, [restoreSession]);
 
   // 全局 401 未认证与 403 强制改密拦截：setUser(null) 内置客户端清态，403 刷新会话以触发改密门禁。

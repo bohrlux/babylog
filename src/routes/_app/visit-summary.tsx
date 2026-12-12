@@ -147,7 +147,7 @@ function VisitSummaryPage() {
       </div>
 
       <Alert variant="default" className="border-warning/40 bg-warning-soft/25">
-        <AlertCircle className="size-4 text-warning" aria-hidden="true" />
+        <AlertCircle className="size-4 text-warning" strokeWidth={1.8} aria-hidden="true" />
         <AlertTitle>仅供就医前沟通参考，不替代医生诊疗</AlertTitle>
         <AlertDescription>
           用药间隔与体温统计仅依据家庭记录自动计算；具体退烧指征、剂量及再次给药时间请务必遵医嘱或核对药品说明书。
