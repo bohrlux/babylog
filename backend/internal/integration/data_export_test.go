@@ -3,14 +3,18 @@ package integration_test
 import (
 	"archive/zip"
 	"bytes"
+	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nt1r/babylog/backend/internal/export"
 	"github.com/nt1r/babylog/backend/internal/records"
 )
 
@@ -225,6 +229,102 @@ func TestDataExportMultiSheetXLSXAndSanitization(t *testing.T) {
 	_, maxSheets := decodeXLSXSheets(t, maxSpanResp.Body)
 	if maxSummary := extractRowValues(t, maxSheets["按日汇总"]); len(maxSummary) != 367 {
 		t.Fatalf("恰好 366 天上限导出按日汇总预期 367 行（1 表头 + 366 天），实际 %d", len(maxSummary))
+	}
+}
+
+/*
+ * Spec: data-export / Per-baby JSON data export and atomic duplicate-skipping import / Export baby JSON bundle, import atomically into target baby, and skip duplicates
+ * 测试场景：验证单宝宝 JSON 导出、跨宝宝无损原子导入、重复导入自然键去重跳过、含非法记录整批事务回滚与非管理者 403 权限拦截。
+ * 业务背景：父母更换自托管实例或合并迁移单个宝宝历史数据时，需保证全品类记录无损往返且二次导入不制造重复记录，同时低权限成员不可执行批量导入。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（UTC 02:00，Asia/Shanghai）
+ * - 管理员与会话：管理员与同宝宝的 recorder 照护成员
+ * - 宝宝档案：源宝宝 A 与目标迁移宝宝 B
+ * - 前置业务记录：源宝宝 A 含喂养（配方奶/亲喂/首尝排敏辅食）、跨夜睡眠、尿布与体温/生长记录，目标宝宝 B 初始为空并授权 recorder
+ * 测试目标：
+ * 1. 验证 GET /api/babies/:babyId/export/json 仅导出源宝宝 A 的 4 类全量记录，导出格式可直接用于导入。
+ * 2. 验证 POST /api/babies/:targetId/import/json 首次导入成功落库且返回准确计数，再次导入同一文件全部跳过并计入 skipped_duplicates。
+ * 3. 验证混合合法与未来非法时间的导入包整事务回滚 400 零新增，并验证 recorder 权限调用导入返回 403。
+ */
+func TestDataExportAndImportJSONRoundTripAndIdempotency(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	s := app.Scenario()
+	babyA := s.EnsureBaby(BabyParams{Nickname: "源宝宝"})
+	babyB := s.EnsureBaby(BabyParams{Nickname: "目标宝宝"})
+	sA := s.ForBaby(babyA.ID)
+
+	// 前置造数：源宝宝写入 4 类记录。
+	sA.AddFormula(120, "2026-11-22T16:30:00Z")
+	sA.AddDirectBreast("left", 15, "2026-11-22T18:00:00Z")
+	sA.AddFeeding(records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("土豆泥"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionNone),
+		RecordedAt: "2026-11-23T00:00:00Z",
+	})
+	sA.AddSleep(records.SleepSubtypeNight, "2026-11-22T14:00:00Z", "2026-11-22T22:00:00Z")
+	sA.AddDiaper("both", "soft", "yellow", "2026-11-23T00:30:00Z")
+	sA.AddTemperature(37.2, "2026-11-23T01:00:00Z")
+	sA.AddGrowth(GrowthParams{WeightKg: ptr(7.5), RecordedAt: "2026-11-23T01:15:00Z"})
+
+	recClient, _ := app.CreateReadyUserViaAdmin("importrec", "InitRec12345!", "FinalRec12345!")
+	inv := DecodeStatus[struct {
+		Invitation struct {
+			ID int64 `json:"id"`
+		} `json:"invitation"`
+	}](t, app.Client().Post(t, babyPath(babyB.ID, "/invitations"), map[string]string{
+		"username": "importrec",
+		"role":     "recorder",
+	}), http.StatusCreated)
+	recClient.Post(t, fmt.Sprintf("/api/care-invitations/%d/accept", inv.Invitation.ID), map[string]any{}).RequireStatus(t, http.StatusOK)
+
+	// 1. 导出源宝宝 A 的 JSON 数据包并核验内容完整。
+	expResp := app.Client().Get(t, babyPath(babyA.ID, "/export/json"))
+	expResp.RequireStatus(t, http.StatusOK)
+	var bundle export.BabyJSONBundle
+	if err := json.Unmarshal(expResp.Body, &bundle); err != nil {
+		t.Fatalf("解析导出 JSON 失败：%v", err)
+	}
+	if bundle.FormatVersion != 1 || bundle.BabyNickname != "源宝宝" ||
+		len(bundle.Feedings) != 3 || len(bundle.Sleeps) != 1 || len(bundle.Cares) != 1 || len(bundle.Healths) != 2 {
+		t.Fatalf("JSON 导出记录数量或元数据异常：%+v", bundle)
+	}
+
+	// 2. 首次导入宝宝 B 并复验回读，再次导入相同 JSON 验证自然键去重跳过。
+	importURL := babyPath(babyB.ID, "/import/json")
+	firstResp := app.Client().Post(t, importURL, bundle)
+	firstResp.RequireStatus(t, http.StatusOK)
+	firstRes := DecodeOK[records.ImportBundleResult](t, firstResp)
+	if firstRes.ImportedFeedings != 3 || firstRes.ImportedSleeps != 1 || firstRes.ImportedCares != 1 ||
+		firstRes.ImportedHealths != 2 || firstRes.SkippedDuplicates != 0 {
+		t.Fatalf("首次 JSON 导入计数异常：%+v", firstRes)
+	}
+
+	secondResp := app.Client().Post(t, importURL, bundle)
+	secondResp.RequireStatus(t, http.StatusOK)
+	secondRes := DecodeOK[records.ImportBundleResult](t, secondResp)
+	if secondRes.ImportedFeedings != 0 || secondRes.ImportedSleeps != 0 || secondRes.ImportedCares != 0 ||
+		secondRes.ImportedHealths != 0 || secondRes.SkippedDuplicates != 7 {
+		t.Fatalf("重复导入去重统计异常：%+v", secondRes)
+	}
+
+	// 3. 验证混合含非法未来记录时整事务回滚 400，且 recorder 权限调用导入返回 403。
+	recClient.Post(t, importURL, bundle).RequireStatus(t, http.StatusForbidden)
+
+	badBundle := export.ImportBabyJSONRequest{
+		FormatVersion: 1,
+		Feedings: []records.FeedingInput{
+			{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(100), RecordedAt: "2026-11-23T01:40:00Z"},
+			{Subtype: records.FeedingSubtypeFormula, AmountML: ptr(100), RecordedAt: "2026-11-23T04:00:00Z"}, // 未来 2 小时
+		},
+	}
+	app.Client().Post(t, importURL, badBundle).RequireError(t, http.StatusBadRequest, "")
+	if got := CountRows[records.FeedingRecord](t, app, "baby_id = ?", babyB.ID); got != 3 {
+		t.Fatalf("含非法项导入失败后宝宝 B 喂养记录应保持 3 条不变，实际 %d", got)
 	}
 }
 

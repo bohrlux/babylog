@@ -330,6 +330,15 @@ export function parseFrontendApiCalls(libSources) {
       }
     }
 
+    // 1b. 直接调用 apiFetchBlob('/api/...', { method: '...' })
+    for (const argsText of extractCallArgTexts(src, 'apiFetchBlob')) {
+      const pathMatch = argsText.match(/^\s*(['"`])(\/api\/[^'"`]+)\1/);
+      if (!pathMatch) continue;
+      const methodMatch = argsText.match(/\bmethod\s*:\s*['"]([A-Z]+)['"]/);
+      const method = methodMatch ? methodMatch[1] : 'GET';
+      calls.add(`${method} ${normalizeApiPath(pathMatch[2])}`);
+    }
+
     // 2. 宝宝作用域调用 babyApiRequest<T>(babyId, '/...', { method: '...' })
     for (const argsText of extractCallArgTexts(src, 'babyApiRequest')) {
       const pathMatch = argsText.match(/^\s*[^,]+,\s*(['"`])(\/[^'"`]+)\1/);
@@ -581,6 +590,7 @@ func (h *recordsHandler) registerRoutes(group *gin.RouterGroup) {
 
   const calls = parseFrontendApiCalls({
     'auth.ts': `apiRequest('/api/auth/login', { method: 'POST' });`,
+    'backup-import.ts': `apiFetchBlob('/api/admin/backups/download', { method: 'POST' });`,
     'records.ts': `
       babyApiRequest<ListResult<RecordOf<C>, DailySummaryOf<C>>>(babyId, \`/records/\${category}\`, { tz: true });
       babyApiRequest(babyId, '/records/defaults', { signal });
@@ -588,6 +598,7 @@ func (h *recordsHandler) registerRoutes(group *gin.RouterGroup) {
     `,
   });
   assert.ok(calls.has('POST /api/auth/login'));
+  assert.ok(calls.has('POST /api/admin/backups/download'));
   assert.ok(calls.has('GET /api/babies/:param/records/feeding'));
   assert.ok(calls.has('GET /api/babies/:param/records/defaults'));
   assert.ok(calls.has('DELETE /api/babies/:param/records/feeding/:param'));

@@ -91,14 +91,22 @@ export async function apiRequest<T>(url: string, options: RequestOptions = {}): 
   return data as T;
 }
 
+interface FetchBlobOptions {
+  method?: 'GET' | 'POST';
+  signal?: AbortSignal;
+}
+
 /** 发起受鉴权二进制文件下载请求，复用全局 401 / 403 会话回调与统一中文错误提取。 */
 export async function apiFetchBlob(
   url: string,
-  signal?: AbortSignal,
+  optionsOrSignal?: AbortSignal | FetchBlobOptions,
 ): Promise<{ blob: Blob; contentDisposition: string | null }> {
+  const isAbortSignal = optionsOrSignal instanceof AbortSignal;
+  const method = isAbortSignal ? 'GET' : (optionsOrSignal?.method ?? 'GET');
+  const signal = isAbortSignal ? optionsOrSignal : optionsOrSignal?.signal;
   let response: Response;
   try {
-    response = await fetch(url, { method: 'GET', credentials: 'include', signal });
+    response = await fetch(url, { method, credentials: 'include', signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
@@ -120,6 +128,21 @@ export async function apiFetchBlob(
     blob: await response.blob(),
     contentDisposition: response.headers.get('Content-Disposition'),
   };
+}
+
+/** 从 Content-Disposition 响应头解析下载文件名（优先 UTF-8 filename*），缺失或异常时回退默认值。 */
+export function parseDownloadFilename(contentDisposition: string | null, fallback: string): string {
+  if (!contentDisposition) return fallback;
+  const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // 解码失败时回退到 ASCII filename
+    }
+  }
+  const asciiMatch = contentDisposition.match(/filename="([^"]+)"/i);
+  return asciiMatch?.[1]?.trim() || fallback;
 }
 
 /** 通过临时 ObjectURL 触发浏览器下载二进制文件并立即释放内存引用。 */

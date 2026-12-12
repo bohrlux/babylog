@@ -91,10 +91,12 @@
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSummaryLastSleepEndedAt` | 边界/变体 | 跨时间窗口解析最近睡醒时间、修正/删除回退与多宝宝隔离 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardAuthOnboardingAndTimezoneGuards` | 失败/拒绝 | `summary`/`trends` 未认证 401、待改密 403、未知/跨账号 `:babyId` 404 与非法时区 400 |
 | 数据导出 | `data_export_test.go` / `TestDataExportMultiSheetXLSXAndSanitization` | 正常主流程 | 自定义/默认/366 天多 Sheet `.xlsx` 导出、空记录与头注入清洗、跨夜睡眠汇总、多宝宝隔离与公式前缀中和 |
+| 数据导出 | `data_export_test.go` / `TestDataExportAndImportJSONRoundTripAndIdempotency` | 正常主流程 | 单宝宝 JSON 导出往返、目标宝宝原子导入、重复导入自然键去重、非法项整批回滚与非管理者 403 拦截 |
 | 数据导出 | `data_export_test.go` / `TestDataExportAuthScopeAndQueryParamGuards` | 失败/拒绝 | 导出接口未认证 401、待强制改密 403、未知/跨用户 `:babyId` 404 与非法时区/日期/跨度/分类参数 400 |
 | 就医速览 | `health_visit_summary_test.go` / `TestHealthVisitSummaryAggregationAndMedicineElapsed` | 正常主流程 | 72h 体温峰值与趋势、按药分组距今分钟数、近 3 日摄入排泄与异常便便、体格/出生体重兜底及多宝宝隔离 |
 | 就医速览 | `health_visit_summary_test.go` / `TestHealthVisitSummaryAuthAndParamGuards` | 失败/拒绝 | 未认证 401、跨账号 `:babyId` 404 与非法 `hours`/`tz` 参数 400 |
 | 数据备份 | `data_backup_test.go` / `TestBackupConcurrentSnapshotRestoreJourney` | 跨模块主流程 | API 并发批次与 checkpoint 期间生成快照，恢复后核对档案、疫苗和记录，继续写入并重开回读 |
+| 数据备份 | `data_backup_test.go` / `TestBackupAutoRollingAndAdminWebDownload` | 正常主流程 | 定时自动备份按 `keep` 滚动淘汰旧快照并校验通过，管理员 Web `.zip` 下载与非管理员 403 拦截 |
 | 数据备份 | `data_backup_test.go` / `TestBackupRejectsCorruptionAndExistingTargets` | 失败/拒绝 | 缺失源、已有目标、不可写父路径、取消、损坏清单与数据库、旁路日志拒绝，源库完整性保留；POSIX 权限分支待 Linux 执行 |
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersMedicineJourney` | 正常主流程 | 计划修订、暂停恢复、并发只记一次用药、无效用药回滚、历史与删除后重试不重建 |
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersIsolationAndResume` | 边界/变体 | 体检实际完成、未来时间/日程拒绝、跨账号读写处理隔离、暂停 60 天后有界恢复 |

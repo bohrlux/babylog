@@ -94,6 +94,10 @@ func NewRouter(opts Options) *gin.Engine {
 				adminGroup := ready.Group("/admin/users", requireAdminMiddleware())
 				adminUsersH.registerRoutes(adminGroup)
 
+				adminBackupH := newAdminBackupHandler(opts.DB.DataDir(), logger)
+				adminBackupGroup := ready.Group("/admin/backups", requireAdminMiddleware())
+				adminBackupH.registerRoutes(adminBackupGroup)
+
 				babyH := newBabyHandler(babyStore, logger)
 				ready.GET("/babies", babyH.listProfiles)
 				ready.POST("/babies", babyH.createProfile)
@@ -122,6 +126,8 @@ func NewRouter(opts Options) *gin.Engine {
 
 					expH := newExportHandler(exportSvc, logger)
 					babyGroup.GET("/export/xlsx", expH.exportXLSX)
+					babyGroup.GET("/export/json", expH.exportJSON)
+					babyGroup.POST("/import/json", expH.importJSON)
 
 					vacH := newVaccinesHandler(vaccineStore, logger)
 					vacGroup := babyGroup.Group("/vaccines")

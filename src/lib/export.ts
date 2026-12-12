@@ -1,6 +1,6 @@
 import { differenceInCalendarDays } from 'date-fns';
 import { buildBabyApiPath } from '@/lib/baby-api';
-import { ApiError, apiFetchBlob, triggerBlobDownload } from '@/lib/http';
+import { ApiError, apiFetchBlob, parseDownloadFilename, triggerBlobDownload } from '@/lib/http';
 import { parseLocalDateKey } from '@/lib/time';
 
 export type ExportCategoryKey = 'feeding' | 'sleep' | 'care' | 'health' | 'growth';
@@ -64,20 +64,6 @@ function buildExportXlsxUrl(babyId: number, input: ExportFormInput, timeZone?: s
       ...(input.preset === 'custom' ? { start: input.startDate, end: input.endDate } : { days: input.preset }),
     },
   });
-}
-
-function parseDownloadFilename(contentDisposition: string | null, fallback: string): string {
-  if (!contentDisposition) return fallback;
-  const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i);
-  if (utf8Match?.[1]) {
-    try {
-      return decodeURIComponent(utf8Match[1].trim());
-    } catch {
-      // 解码失败时回退到 ASCII filename
-    }
-  }
-  const asciiMatch = contentDisposition.match(/filename="([^"]+)"/i);
-  return asciiMatch?.[1]?.trim() || fallback;
 }
 
 /** 请求后端生成多 Sheet Excel 表格并触发浏览器文件下载。 */

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -14,16 +15,26 @@ const (
 	DefaultHost = "127.0.0.1"
 	// DefaultPort 为默认 HTTP 监听端口，与前端 Vite 开发代理保持一致。
 	DefaultPort = 21115
+	// DefaultAutoBackupKeep 为定时自动备份默认保留的历史快照份数。
+	DefaultAutoBackupKeep = 7
+
+	minAutoBackupInterval = 15 * time.Minute
+	maxAutoBackupInterval = 720 * time.Hour
+	minAutoBackupKeep     = 1
+	maxAutoBackupKeep     = 365
 )
 
 // Config 保存服务端运行所需的环境变量配置。
 type Config struct {
-	Host         string
-	Port         int
-	DataDir      string
-	DistDir      string
-	GinMode      string
-	CookieSecure bool
+	Host               string
+	Port               int
+	DataDir            string
+	DistDir            string
+	GinMode            string
+	CookieSecure       bool
+	AutoBackupInterval time.Duration
+	AutoBackupDir      string
+	AutoBackupKeep     int
 }
 
 // Load 从环境变量加载运行配置并显式校验端口与 Gin 运行模式。
@@ -82,13 +93,46 @@ func Load() (Config, error) {
 		}
 	}
 
+	var autoBackupInterval time.Duration
+	if rawInterval := strings.TrimSpace(os.Getenv("BABYLOG_AUTO_BACKUP_INTERVAL")); rawInterval != "" && rawInterval != "0" {
+		parsedInterval, parseErr := time.ParseDuration(rawInterval)
+		if parseErr != nil || parsedInterval < minAutoBackupInterval || parsedInterval > maxAutoBackupInterval {
+			return Config{}, fmt.Errorf("BABYLOG_AUTO_BACKUP_INTERVAL 必须为 15m 至 720h 之间的时长（或 0 关闭）")
+		}
+		autoBackupInterval = parsedInterval
+	}
+
+	autoBackupDir := filepath.Join(dataDir, "auto-backups")
+	if rawBackupDir := strings.TrimSpace(os.Getenv("BABYLOG_AUTO_BACKUP_DIR")); rawBackupDir != "" {
+		absBackupDir, absErr := filepath.Abs(ResolvePathFromWorkDir(rawBackupDir))
+		if absErr != nil {
+			return Config{}, fmt.Errorf("解析 BABYLOG_AUTO_BACKUP_DIR 失败: %w", absErr)
+		}
+		autoBackupDir = absBackupDir
+	}
+	if autoBackupDir == dataDir {
+		return Config{}, fmt.Errorf("BABYLOG_AUTO_BACKUP_DIR 不能与数据目录相同")
+	}
+
+	autoBackupKeep := DefaultAutoBackupKeep
+	if rawKeep, ok := os.LookupEnv("BABYLOG_AUTO_BACKUP_KEEP"); ok && strings.TrimSpace(rawKeep) != "" {
+		parsedKeep, parseErr := strconv.Atoi(strings.TrimSpace(rawKeep))
+		if parseErr != nil || parsedKeep < minAutoBackupKeep || parsedKeep > maxAutoBackupKeep {
+			return Config{}, fmt.Errorf("BABYLOG_AUTO_BACKUP_KEEP 必须为 1 至 365 之间的整数")
+		}
+		autoBackupKeep = parsedKeep
+	}
+
 	return Config{
-		Host:         host,
-		Port:         port,
-		DataDir:      dataDir,
-		DistDir:      distDir,
-		GinMode:      ginMode,
-		CookieSecure: cookieSecure,
+		Host:               host,
+		Port:               port,
+		DataDir:            dataDir,
+		DistDir:            distDir,
+		GinMode:            ginMode,
+		CookieSecure:       cookieSecure,
+		AutoBackupInterval: autoBackupInterval,
+		AutoBackupDir:      autoBackupDir,
+		AutoBackupKeep:     autoBackupKeep,
 	}, nil
 }
 

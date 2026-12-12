@@ -1,6 +1,8 @@
 package database
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -9,8 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -355,4 +359,131 @@ func syncBackupFile(path string) error {
 		return errors.New("同步快照到磁盘失败")
 	}
 	return nil
+}
+
+// RunAutoBackup 在 backupRootDir 下创建带时间戳的独立一致快照目录，并按 keep 份数清理最旧的 auto-* 快照。
+func RunAutoBackup(ctx context.Context, sourceDir, backupRootDir, application string, keep int, now time.Time) (string, BackupManifest, error) {
+	if keep <= 0 {
+		return "", BackupManifest{}, errors.New("自动备份保留份数必须大于 0")
+	}
+	absSource, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return "", BackupManifest{}, errors.New("源数据目录无效")
+	}
+	absRoot, err := filepath.Abs(backupRootDir)
+	if err != nil || absRoot == absSource {
+		return "", BackupManifest{}, errors.New("自动备份目录无效或与源数据目录冲突")
+	}
+	if err := os.MkdirAll(absRoot, 0o700); err != nil {
+		return "", BackupManifest{}, fmt.Errorf("创建自动备份目录失败: %w", err)
+	}
+	if err := os.Chmod(absRoot, 0o700); err != nil {
+		return "", BackupManifest{}, fmt.Errorf("设置自动备份目录权限失败: %w", err)
+	}
+
+	baseName := "auto-" + now.UTC().Format("20060102-150405Z")
+	targetDir := filepath.Join(absRoot, baseName)
+	for seq := 1; ; seq++ {
+		if _, statErr := os.Lstat(targetDir); os.IsNotExist(statErr) {
+			break
+		}
+		targetDir = filepath.Join(absRoot, fmt.Sprintf("%s-%02d", baseName, seq))
+	}
+
+	manifest, err := CreateBackup(ctx, absSource, targetDir, application)
+	if err != nil {
+		return "", BackupManifest{}, err
+	}
+
+	entries, readErr := os.ReadDir(absRoot)
+	if readErr == nil {
+		var autoDirs []string
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, "auto-") || !entry.IsDir() {
+				continue
+			}
+			full := filepath.Join(absRoot, name)
+			info, lerr := os.Lstat(full)
+			if lerr != nil || info.Mode()&os.ModeSymlink != 0 {
+				continue
+			}
+			autoDirs = append(autoDirs, name)
+		}
+		sort.Strings(autoDirs)
+		for len(autoDirs) > keep {
+			oldest := filepath.Join(absRoot, autoDirs[0])
+			autoDirs = autoDirs[1:]
+			_ = os.RemoveAll(oldest)
+		}
+	}
+
+	return targetDir, manifest, nil
+}
+
+// StartAutoBackupLoop 在独立后台协程按 interval 周期执行一致快照与滚动清理，收到 ctx 取消信号时退出。
+func StartAutoBackupLoop(ctx context.Context, sourceDir, backupRootDir, application string, interval time.Duration, keep int, logger *slog.Logger) {
+	if interval <= 0 {
+		return
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-ticker.C:
+				dir, _, err := RunAutoBackup(ctx, sourceDir, backupRootDir, application, keep, now)
+				if err != nil {
+					logger.Error("scheduled auto backup failed", "error", err)
+					continue
+				}
+				logger.Info("scheduled auto backup completed", "dir", filepath.Base(dir))
+			}
+		}
+	}()
+}
+
+// BuildBackupArchiveZip 基于只读源库生成一次经完整性校验的独立快照并打包为包含 babylog.sqlite 与 manifest.json 的 ZIP 归档。
+func BuildBackupArchiveZip(ctx context.Context, sourceDir, application string) ([]byte, string, error) {
+	tmpRoot, err := os.MkdirTemp("", "babylog-zip-backup-*")
+	if err != nil {
+		return nil, "", errors.New("无法创建临时备份目录")
+	}
+	defer func() { _ = os.RemoveAll(tmpRoot) }()
+
+	snapshotDir := filepath.Join(tmpRoot, "snapshot")
+	if _, err := CreateBackup(ctx, sourceDir, snapshotDir, application); err != nil {
+		return nil, "", err
+	}
+
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, filename := range []string{DatabaseFileName, backupManifestName} {
+		srcPath := filepath.Join(snapshotDir, filename)
+		raw, err := os.ReadFile(srcPath)
+		if err != nil {
+			_ = zw.Close()
+			return nil, "", errors.New("读取快照归档文件失败")
+		}
+		w, err := zw.Create(filename)
+		if err != nil {
+			_ = zw.Close()
+			return nil, "", errors.New("创建快照归档条目失败")
+		}
+		if _, err := w.Write(raw); err != nil {
+			_ = zw.Close()
+			return nil, "", errors.New("写入快照归档条目失败")
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, "", errors.New("封装快照压缩包失败")
+	}
+
+	archiveName := fmt.Sprintf("babylog-backup-%s.zip", time.Now().UTC().Format("20060102-150405Z"))
+	return buf.Bytes(), archiveName, nil
 }

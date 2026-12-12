@@ -115,6 +115,9 @@ func runServe(parentCtx context.Context) error {
 		logger,
 	)
 	dispatcher.Start(ctx, time.Minute)
+	if cfg.AutoBackupInterval > 0 {
+		database.StartAutoBackupLoop(ctx, cfg.DataDir, cfg.AutoBackupDir, "babylog", cfg.AutoBackupInterval, cfg.AutoBackupKeep, logger)
+	}
 
 	// 在后台协程（goroutine）中运行 HTTP 服务，避免阻塞主协程监听退出信号；
 	// 使用容量为 1 的缓冲通道（chan）传递退出结果，确保即便主协程先走停机分支，后台发送也不会永久阻塞泄漏。

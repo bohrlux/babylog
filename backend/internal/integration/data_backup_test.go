@@ -1,11 +1,14 @@
 package integration_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -262,6 +265,96 @@ func TestBackupConcurrentSnapshotRestoreJourney(t *testing.T) {
 	reader = newBackupHTTPClient(t, reopened, false)
 	if !readNotes("feeding")["after-restore"] {
 		t.Fatal("恢复后新写入未持久化")
+	}
+}
+
+/*
+ * Spec: data-backup / Scheduled rolling SQLite auto-backup / Create rolling backups and download verified Web snapshot archive as admin
+ * 测试场景：验证定时自动备份的滚动保留淘汰（仅保留最新 keep 份并可通过 VerifyBackup）与管理员 Web 快照压缩包下载及非管理员 403 拦截。
+ * 业务背景：自部署场景需通过定时快照自动淘汰旧副本防磁盘写满，同时允许管理员经后台安全下载经完整性校验的一体化快照压缩包。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（UTC 02:00）
+ * - 管理员与会话：管理员（backup-test / admin）与普通成员用户（regular）
+ * - 宝宝档案：管理员名下建立小汤圆档案及喂养记录
+ * - 前置业务记录：连续写入 3 轮自动备份快照，保留上限 keep=2
+ * 测试目标：
+ * 1. 验证 RunAutoBackup 连续执行 3 次（keep=2）后仅保留最新 2 个 auto-* 目录，且各自通过 VerifyBackup 校验。
+ * 2. 验证管理员 POST /api/admin/backups/download 返回 200 与合法 ZIP（内含 babylog.sqlite 与摘要一致的 manifest.json），非管理员返回 403。
+ */
+func TestBackupAutoRollingAndAdminWebDownload(t *testing.T) {
+	t.Parallel()
+
+	// 1. 构造独立测试库并连续执行 3 次 RunAutoBackup(keep=2)，验证自动淘汰旧快照。
+	dir := backupTestDirectory(t)
+	source := filepath.Join(dir, "source")
+	backupRoot := filepath.Join(dir, "auto-backups")
+	db, err := database.Open(source)
+	if err != nil {
+		t.Fatalf("打开测试库失败：%v", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	ctx := context.Background()
+	baseNow := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
+	var createdDirs []string
+	for i := range 3 {
+		d, _, backupErr := database.RunAutoBackup(ctx, source, backupRoot, "babylog", 2, baseNow.Add(time.Duration(i)*time.Hour))
+		if backupErr != nil {
+			t.Fatalf("第 %d 次 RunAutoBackup 失败：%v", i+1, backupErr)
+		}
+		createdDirs = append(createdDirs, filepath.Base(d))
+	}
+
+	entries, err := os.ReadDir(backupRoot)
+	if err != nil {
+		t.Fatalf("读取自动备份目录失败：%v", err)
+	}
+	if len(entries) != 2 || entries[0].Name() != createdDirs[1] || entries[1].Name() != createdDirs[2] {
+		t.Fatalf("自动备份滚动清理预期保留最新 2 份 %v，实际目录条目异常", createdDirs[1:])
+	}
+	for _, entry := range entries {
+		if _, verifyErr := database.VerifyBackup(ctx, filepath.Join(backupRoot, entry.Name())); verifyErr != nil {
+			t.Fatalf("自动备份 %s 校验失败：%v", entry.Name(), verifyErr)
+		}
+	}
+
+	// 2. 通过 TestApp 验证管理员下载 .zip 快照完整性与普通用户 403 拦截。
+	app := NewTestApp(t, WithClock(baseNow))
+	s := app.Scenario()
+	s.EnsureBaby()
+	s.AddFormula(120, "2026-11-23T01:30:00Z")
+	regularClient, _ := app.CreateReadyUserViaAdmin("backupregular", "InitBackup123!", "FinalBackup123!")
+
+	regularClient.Post(t, "/api/admin/backups/download", nil).RequireStatus(t, http.StatusForbidden)
+	dlResp := app.Client().Post(t, "/api/admin/backups/download", nil)
+	dlResp.RequireStatus(t, http.StatusOK)
+
+	zr, zipErr := zip.NewReader(bytes.NewReader(dlResp.Body), int64(len(dlResp.Body)))
+	if zipErr != nil {
+		t.Fatalf("管理员快照下载返回非合法 ZIP：%v", zipErr)
+	}
+	files := make(map[string][]byte, len(zr.File))
+	for _, f := range zr.File {
+		rc, openErr := f.Open()
+		if openErr != nil {
+			t.Fatalf("打开压缩包条目失败：%v", openErr)
+		}
+		raw, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		files[f.Name] = raw
+	}
+	sqliteBytes, hasDB := files[database.DatabaseFileName]
+	manifestBytes, hasManifest := files["manifest.json"]
+	if !hasDB || !hasManifest {
+		t.Fatalf("快照压缩包缺少必需文件：hasDB=%v hasManifest=%v", hasDB, hasManifest)
+	}
+	var manifest database.BackupManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("解析快照清单失败：%v", err)
+	}
+	sum := sha256.Sum256(sqliteBytes)
+	if hex.EncodeToString(sum[:]) != manifest.SHA256 || int64(len(sqliteBytes)) != manifest.SizeBytes {
+		t.Fatalf("下载快照 SHA-256 或字节大小与清单不一致：manifest=%+v actualSize=%d", manifest, len(sqliteBytes))
 	}
 }
 

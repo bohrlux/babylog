@@ -2,6 +2,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { SettingsAccountSection } from '@/components/settings/account-security-section';
 import { SettingsAppearanceSection } from '@/components/settings/appearance-section';
 import { SettingsBabySection } from '@/components/settings/baby-profile-section';
+import { SettingsBackupDataSection } from '@/components/settings/backup-data-section';
 import { CaregiversSection } from '@/components/settings/caregivers-section';
 import { SettingsNotificationsSection } from '@/components/settings/notifications-section';
 import { SettingsOfflineSection } from '@/components/settings/offline-section';
@@ -18,6 +19,7 @@ function SettingsPage() {
       <SettingsBabySection />
       <CaregiversSection />
       <SettingsNotificationsSection />
+      <SettingsBackupDataSection />
       <SettingsAppearanceSection />
       <SettingsPwaInstallSection />
       <SettingsOfflineSection />

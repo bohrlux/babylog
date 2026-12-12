@@ -114,4 +114,42 @@ func TestLoadDefaultsAndValidation(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("解析定时自动备份配置并拒绝非法间隔、保留份数与同源目录", func(t *testing.T) {
+		workDir := testutil.TempDir(t)
+		t.Setenv("BABYLOG_WORK_DIR", workDir)
+		t.Setenv("BABYLOG_COOKIE_SECURE", "false")
+		t.Setenv("BABYLOG_AUTO_BACKUP_INTERVAL", "6h")
+		t.Setenv("BABYLOG_AUTO_BACKUP_DIR", "./backups")
+		t.Setenv("BABYLOG_AUTO_BACKUP_KEEP", "14")
+
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("unexpected auto-backup config error: %v", err)
+		}
+		if cfg.AutoBackupInterval.Hours() != 6 || cfg.AutoBackupKeep != 14 || cfg.AutoBackupDir != filepath.Join(workDir, "backups") {
+			t.Fatalf("unexpected parsed auto-backup config: %+v", cfg)
+		}
+
+		for _, badInterval := range []string{"5m", "900h", "bad"} {
+			t.Setenv("BABYLOG_AUTO_BACKUP_INTERVAL", badInterval)
+			if _, err := config.Load(); err == nil {
+				t.Errorf("expected invalid BABYLOG_AUTO_BACKUP_INTERVAL=%q rejected", badInterval)
+			}
+		}
+
+		t.Setenv("BABYLOG_AUTO_BACKUP_INTERVAL", "0")
+		for _, badKeep := range []string{"0", "366", "abc"} {
+			t.Setenv("BABYLOG_AUTO_BACKUP_KEEP", badKeep)
+			if _, err := config.Load(); err == nil {
+				t.Errorf("expected invalid BABYLOG_AUTO_BACKUP_KEEP=%q rejected", badKeep)
+			}
+		}
+
+		t.Setenv("BABYLOG_AUTO_BACKUP_KEEP", "7")
+		t.Setenv("BABYLOG_AUTO_BACKUP_DIR", cfg.DataDir)
+		if _, err := config.Load(); err == nil {
+			t.Error("expected BABYLOG_AUTO_BACKUP_DIR == DataDir rejected")
+		}
+	})
 }

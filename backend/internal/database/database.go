@@ -34,13 +34,19 @@ var sqlitePragmas = []struct {
 
 // DB 封装 GORM 实例与底层 sql.DB，统一管理数据库生命周期。
 type DB struct {
-	gormDB *gorm.DB
-	sqlDB  *sql.DB
+	gormDB  *gorm.DB
+	sqlDB   *sql.DB
+	dataDir string
 }
 
 // Gorm 返回可用于业务查询与事务的 GORM 实例。
 func (d *DB) Gorm() *gorm.DB {
 	return d.gormDB
+}
+
+// DataDir 返回当前数据库所在的数据目录绝对/标准路径。
+func (d *DB) DataDir() string {
+	return d.dataDir
 }
 
 // Close 关闭底层 SQLite 数据库连接。
@@ -105,8 +111,9 @@ func Open(dataDir string) (*DB, error) {
 	}
 
 	return &DB{
-		gormDB: gormDB,
-		sqlDB:  sqlDB,
+		gormDB:  gormDB,
+		sqlDB:   sqlDB,
+		dataDir: dataDir,
 	}, nil
 }
 
