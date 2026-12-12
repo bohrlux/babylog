@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nt1r/babylog/backend/internal/dashboard"
 	"github.com/nt1r/babylog/backend/internal/records"
@@ -812,6 +813,130 @@ func TestRecordsKeywordSearchAndCustomDateRange(t *testing.T) {
 	)
 	if feedCustom.Total != 1 || len(feedCustom.Items) != 1 {
 		t.Fatalf("自定义日期区间喂养筛选异常：total=%d len=%d", feedCustom.Total, len(feedCustom.Items))
+	}
+}
+
+/*
+ * Spec: daily-records / Solid food first-try allergen tracking and unlocked ingredient summary / Persist first-try allergen fields and compute solids summary
+ * 测试场景：验证辅食首次尝试标记（first_try）与排敏反应状态（none/watch/allergic）落库、切回非辅食子类型自动清空、非法状态返回 400，以及已解锁食材库与 3 天观察期统计和小宝宝间数据隔离。
+ * 业务背景：6 月龄后添加辅食需要逐一排敏并观察 3 天窗口，切改为喝奶时旧辅食排敏列必须清空以免残留脏数据。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：同账号下大宝（目标宝宝）与二宝（用于验证跨宝宝隔离）
+ * - 前置业务记录：大宝写入 5 天前首尝无异常的胡萝卜泥（已解锁）、1 天前首尝暂未见异常的蛋黄泥（处于 3 天观察期）、多次尝试且出现过皮疹的虾泥（allergic），并向二宝写入牛油果泥
+ * 测试目标：
+ * 1. 验证创建辅食时 first_try 与 reaction 准确落库，提交非法 reaction 返回 400 且无脏写。
+ * 2. 验证 GET /api/babies/:babyId/records/feeding/solids-summary 正确聚合已解锁、观察中与明确过敏计数、合并同名大小写并严格按宝宝隔离。
+ * 3. 验证将辅食更新为配方奶后，数据库中的 first_try 与 reaction 均被清空为 false/NULL。
+ */
+func TestRecordsSolidFoodFirstTryAndAllergenSummary(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC)
+	app := NewTestApp(t, WithClock(now))
+	s := app.Scenario()
+	babyA := s.EnsureBaby(BabyParams{Nickname: "大宝"})
+	babyB := s.EnsureBaby(BabyParams{Nickname: "二宝"})
+	client := app.Client()
+
+	feedURL := babyPath(babyA.ID, "/records/feeding")
+
+	// 1. 写入首尝与排敏记录，并校验非法 reaction 返回 400。
+	client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("胡萝卜泥"),
+		Acceptance: ptr("like"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionNone),
+		RecordedAt: "2026-11-18T02:00:00Z", // 5 天前，已过 72h 观察期 → unlocked
+	}).RequireStatus(t, http.StatusCreated)
+
+	client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("蛋黄泥"),
+		Acceptance: ptr("neutral"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionNone),
+		RecordedAt: "2026-11-22T02:00:00Z", // 24h 前 → in_observation
+	}).RequireStatus(t, http.StatusCreated)
+
+	client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("虾泥"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionWatch),
+		RecordedAt: "2026-11-20T02:00:00Z",
+	}).RequireStatus(t, http.StatusCreated)
+
+	shrimpAllergic := DecodeStatus[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr(" 虾泥 "),
+		Acceptance: ptr("dislike"),
+		Reaction:   ptr(records.ReactionAllergic),
+		RecordedAt: "2026-11-22T06:00:00Z",
+	}), http.StatusCreated).Record
+	if shrimpAllergic.FirstTry || shrimpAllergic.Reaction == nil || *shrimpAllergic.Reaction != records.ReactionAllergic {
+		t.Fatalf("辅食排敏字段回读异常：%+v", shrimpAllergic)
+	}
+
+	client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("南瓜泥"),
+		Reaction:   ptr("unknown_status"),
+		RecordedAt: "2026-11-23T01:00:00Z",
+	}).RequireError(t, http.StatusBadRequest, "")
+
+	// 向二宝写入不同辅食，核验不串入大宝清单。
+	client.Post(t, babyPath(babyB.ID, "/records/feeding"), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("牛油果泥"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionNone),
+		RecordedAt: "2026-11-18T02:00:00Z",
+	}).RequireStatus(t, http.StatusCreated)
+
+	// 2. 查询已解锁食材汇总，校验 3 种分类计数与 72h 观察期。
+	sumResp := client.Get(t, babyPath(babyA.ID, "/records/feeding/solids-summary"))
+	sumResp.RequireStatus(t, http.StatusOK)
+	summary := DecodeOK[records.SolidsSummary](t, sumResp)
+	if summary.UnlockedCount != 1 || summary.WatchingCount != 1 || summary.AllergicCount != 1 || len(summary.Items) != 3 {
+		t.Fatalf("大宝辅食排敏汇总统计异常：%+v", summary)
+	}
+	if summary.Items[0].Food != "虾泥" || summary.Items[0].TryCount != 2 || summary.Items[0].ReactionStatus != records.ReactionAllergic || summary.Items[0].InObservation {
+		t.Fatalf("过敏食材优先级与合并计数异常：%+v", summary.Items[0])
+	}
+	if summary.Items[1].Food != "蛋黄泥" || !summary.Items[1].InObservation {
+		t.Fatalf("72h 内首尝蛋黄泥应标记 in_observation：%+v", summary.Items[1])
+	}
+	if summary.Items[2].Food != "胡萝卜泥" || summary.Items[2].InObservation {
+		t.Fatalf("5 天前首尝胡萝卜泥应已过观察期并解锁：%+v", summary.Items[2])
+	}
+
+	// 3. 将辅食改为配方奶后，SQLite 必须清空 first_try 与 reaction。
+	switchRec := DecodeStatus[struct {
+		Record records.FeedingRecord `json:"record"`
+	}](t, client.Post(t, feedURL, records.FeedingInput{
+		Subtype:    records.FeedingSubtypeSolid,
+		SolidFood:  ptr("苹果泥"),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionWatch),
+		RecordedAt: "2026-11-23T01:30:00Z",
+	}), http.StatusCreated).Record
+
+	client.Put(t, fmt.Sprintf("%s/%d", feedURL, switchRec.ID), records.FeedingInput{
+		Subtype:    records.FeedingSubtypeFormula,
+		AmountML:   ptr(120),
+		FirstTry:   true,
+		Reaction:   ptr(records.ReactionAllergic),
+		RecordedAt: "2026-11-23T01:30:00Z",
+	}).RequireStatus(t, http.StatusOK)
+
+	row := FirstRow[records.FeedingRecord](t, app, "id = ?", switchRec.ID)
+	if row.Subtype != records.FeedingSubtypeFormula || row.FirstTry || row.Reaction != nil {
+		t.Fatalf("辅食改配方奶后未清空 first_try/reaction：%+v", row)
 	}
 }
 

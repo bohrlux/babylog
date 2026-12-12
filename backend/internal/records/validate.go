@@ -130,9 +130,19 @@ func validateFeeding(in FeedingInput, now time.Time) (FeedingInput, error) {
 			}
 			acceptance = &acc
 		}
+		var reaction *string
+		if in.Reaction != nil && strings.TrimSpace(*in.Reaction) != "" {
+			r := strings.TrimSpace(*in.Reaction)
+			if r != ReactionNone && r != ReactionWatch && r != ReactionAllergic {
+				return FeedingInput{}, &ValidationError{Message: "请选择有效的排敏反应状态"}
+			}
+			reaction = &r
+		}
 		out.SolidFood = food
 		out.SolidAmount = amount
 		out.Acceptance = acceptance
+		out.FirstTry = in.FirstTry
+		out.Reaction = reaction
 
 	default:
 		return FeedingInput{}, &ValidationError{Message: "请选择有效的喂养类型"}

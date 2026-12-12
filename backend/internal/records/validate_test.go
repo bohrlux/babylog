@@ -28,13 +28,21 @@ func TestValidateFeeding(t *testing.T) {
 		{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr("direct"), BreastSide: strPtr("left"), DurationMin: intPtr(15), RecordedAt: validTS},
 		{Subtype: FeedingSubtypeBreast, FeedingMode: strPtr("bottle"), AmountML: intPtr(110), RecordedAt: validTS},
 		{Subtype: FeedingSubtypeFormula, AmountML: intPtr(120), RecordedAt: validTS},
-		{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("米粉"), SolidAmount: strPtr("半碗"), Acceptance: strPtr("like"), RecordedAt: validTS},
+		{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("米粉"), SolidAmount: strPtr("半碗"), Acceptance: strPtr("like"), FirstTry: true, Reaction: strPtr("none"), RecordedAt: validTS},
 		{Subtype: FeedingSubtypeFormula, AmountML: intPtr(90), RecordedAt: "2026-11-23T10:04:00Z"}, // +4 分钟容忍窗口内
 	}
 	for i, in := range validInputs {
 		if _, err := validateFeeding(in, now); err != nil {
 			t.Errorf("valid case %d unexpected error: %v", i, err)
 		}
+	}
+
+	// 非辅食子类型即使客户端误传 first_try/reaction，也必须自动归零。
+	cleanFormula, err := validateFeeding(FeedingInput{
+		Subtype: FeedingSubtypeFormula, AmountML: intPtr(100), FirstTry: true, Reaction: strPtr("allergic"), RecordedAt: validTS,
+	}, now)
+	if err != nil || cleanFormula.FirstTry || cleanFormula.Reaction != nil {
+		t.Fatalf("非辅食记录未清空排敏字段：clean=%+v err=%v", cleanFormula, err)
 	}
 
 	invalidInputs := []struct {
@@ -49,6 +57,7 @@ func TestValidateFeeding(t *testing.T) {
 		{"配方奶量非正数", FeedingInput{Subtype: FeedingSubtypeFormula, AmountML: intPtr(0), RecordedAt: validTS}},
 		{"辅食空名称", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("  "), RecordedAt: validTS}},
 		{"辅食非法接受度", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("南瓜泥"), Acceptance: strPtr("love"), RecordedAt: validTS}},
+		{"辅食非法排敏状态", FeedingInput{Subtype: FeedingSubtypeSolid, SolidFood: strPtr("南瓜泥"), Reaction: strPtr("severe"), RecordedAt: validTS}},
 		{"非法子类型", FeedingInput{Subtype: "water", RecordedAt: validTS}},
 	}
 	for _, tc := range invalidInputs {

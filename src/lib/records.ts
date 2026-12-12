@@ -12,6 +12,7 @@ export type FeedingSubtype = 'breast' | 'formula' | 'solid';
 export type FeedingMode = 'direct' | 'bottle';
 export type BreastSide = 'left' | 'right' | 'both';
 export type SolidAcceptance = 'like' | 'neutral' | 'dislike';
+export type SolidReaction = 'none' | 'watch' | 'allergic';
 
 interface RecordAttribution {
   created_by: string | null;
@@ -29,6 +30,8 @@ export interface FeedingRecord extends RecordAttribution {
   solid_food: string | null;
   solid_amount: string | null;
   acceptance: SolidAcceptance | null;
+  first_try: boolean;
+  reaction: SolidReaction | null;
   recorded_at: string;
   note: string;
 }
@@ -42,6 +45,8 @@ export interface FeedingInput {
   solid_food?: string | null;
   solid_amount?: string | null;
   acceptance?: SolidAcceptance | null;
+  first_try?: boolean;
+  reaction?: SolidReaction | null;
   recorded_at: string;
   note: string;
 }
@@ -247,6 +252,29 @@ export const ACCEPTANCE_LABELS: Record<SolidAcceptance, string> = {
   dislike: '抗拒',
 };
 
+export const SOLID_REACTION_LABELS: Record<SolidReaction, string> = {
+  none: '无异常',
+  watch: '需观察',
+  allergic: '疑似过敏',
+};
+
+interface SolidFoodSummaryItem {
+  readonly food: string;
+  readonly try_count: number;
+  readonly first_tried_at: string;
+  readonly last_tried_at: string;
+  readonly latest_acceptance: SolidAcceptance | null;
+  readonly reaction_status: SolidReaction | 'unknown';
+  readonly in_observation: boolean;
+}
+
+interface SolidsSummary {
+  readonly items: SolidFoodSummaryItem[];
+  readonly unlocked_count: number;
+  readonly watching_count: number;
+  readonly allergic_count: number;
+}
+
 export const DIAPER_KIND_LABELS: Record<DiaperKind, string> = {
   pee: '嘘嘘',
   poop: '便便',
@@ -397,6 +425,14 @@ export function useGrowthChartQuery() {
         { subtype: 'growth', range: 'all', limit: GROWTH_CHART_LIMIT, offset: 0 },
         signal,
       ),
+  });
+}
+
+/** 查询宝宝已解锁辅食与排敏观察汇总，自动随记录失效联动刷新。 */
+export function useSolidsSummaryQuery() {
+  return useBabyQuery({
+    queryKey: (babyId) => [...babyRecordsQueryKey(babyId), 'feeding', 'solids-summary'],
+    queryFn: (babyId, signal) => babyApiRequest<SolidsSummary>(babyId, '/records/feeding/solids-summary', { signal }),
   });
 }
 

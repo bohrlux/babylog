@@ -67,6 +67,10 @@ const (
 	AcceptanceNeutral = "neutral"
 	AcceptanceDislike = "dislike"
 
+	ReactionNone     = "none"
+	ReactionWatch    = "watch"
+	ReactionAllergic = "allergic"
+
 	DiaperKindPee  = "pee"
 	DiaperKindPoop = "poop"
 	DiaperKindBoth = "both"
@@ -108,6 +112,8 @@ type FeedingRecord struct {
 	SolidFood   *string `gorm:"column:solid_food" json:"solid_food"`
 	SolidAmount *string `gorm:"column:solid_amount" json:"solid_amount"`
 	Acceptance  *string `gorm:"column:acceptance" json:"acceptance"`
+	FirstTry    bool    `gorm:"column:first_try;not null;default:0" json:"first_try"`
+	Reaction    *string `gorm:"column:reaction" json:"reaction"`
 	RecordedAt  string  `gorm:"column:recorded_at;not null" json:"recorded_at"`
 	Note        string  `gorm:"column:note;not null;default:''" json:"note"`
 	CreatedAt   string  `gorm:"column:created_at;not null" json:"created_at"`
@@ -127,6 +133,8 @@ type FeedingInput struct {
 	SolidFood   *string `json:"solid_food"`
 	SolidAmount *string `json:"solid_amount"`
 	Acceptance  *string `json:"acceptance"`
+	FirstTry    bool    `json:"first_try"`
+	Reaction    *string `json:"reaction"`
 	RecordedAt  string  `json:"recorded_at"`
 	Note        string  `json:"note"`
 }

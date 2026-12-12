@@ -1,10 +1,17 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { ClipboardList } from 'lucide-react';
 import { BreastfeedingTimerCard } from '@/components/breastfeeding/timer-card';
+import { SolidsAllergenCard } from '@/components/feeding/solids-allergen-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { Button } from '@/components/ui/button';
 import { FEEDING_SUBTYPE_LABELS, RECORD_CATEGORY_META } from '@/lib/categories';
-import { ACCEPTANCE_LABELS, BREAST_SIDE_LABELS, type FeedingDailySummary, type FeedingRecord } from '@/lib/records';
+import {
+  ACCEPTANCE_LABELS,
+  BREAST_SIDE_LABELS,
+  type FeedingDailySummary,
+  type FeedingRecord,
+  SOLID_REACTION_LABELS,
+} from '@/lib/records';
 import { formatLocalDateTimeShort, formatLocalTimeFromISO, getLocalDateKeyFromISO } from '@/lib/time';
 import { useOverlayStore } from '@/stores/overlays';
 
@@ -44,8 +51,10 @@ function describeFeeding(rec: FeedingRecord): RecordRowDescriptor {
     return { timeLabel, badge: '亲喂', title: `${side} · ${rec.duration_min ?? 0} 分钟` };
   }
   const subParts: string[] = [];
+  if (rec.first_try) subParts.push('首次尝试');
   if (rec.solid_amount) subParts.push(`份量：${rec.solid_amount}`);
   if (rec.acceptance) subParts.push(`接受度：${ACCEPTANCE_LABELS[rec.acceptance]}`);
+  if (rec.reaction) subParts.push(`排敏：${SOLID_REACTION_LABELS[rec.reaction]}`);
   return {
     timeLabel,
     badge: FEEDING_SUBTYPE_LABELS.solid,
@@ -56,8 +65,9 @@ function describeFeeding(rec: FeedingRecord): RecordRowDescriptor {
 
 function FeedingPage() {
   return (
-    <>
+    <div className="flex flex-col gap-4">
       <BreastfeedingTimerCard />
+      <SolidsAllergenCard />
       <RecordListPage
         category="feeding"
         title={META.pageTitle}
@@ -89,6 +99,6 @@ function FeedingPage() {
           return `将删除 ${formatLocalDateTimeShort(rec.recorded_at)} 的「${info.badge} · ${info.title}」，删除后不可恢复。`;
         }}
       />
-    </>
+    </div>
   );
 }

@@ -1,13 +1,20 @@
 import type { FeedingFormState } from '@/components/quick-record/codecs/feeding';
 import { MilkAmountControl } from '@/components/quick-record/milk-amount-control';
 import { NumberStepperCard } from '@/components/quick-record/record-controls';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ChoiceCardButton, QuickChip, SegmentedControl } from '@/components/ui/choice-controls';
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { FEEDING_SUBTYPE_OPTIONS } from '@/lib/categories';
 import { parseStrictInt } from '@/lib/number';
 import { BREAST_DURATION_PRESETS, FEEDING_BOUNDS } from '@/lib/record-codecs';
-import { ACCEPTANCE_LABELS, BREAST_SIDE_LABELS, type BreastSide, type SolidFoodPreset } from '@/lib/records';
+import {
+  ACCEPTANCE_LABELS,
+  BREAST_SIDE_LABELS,
+  type BreastSide,
+  SOLID_REACTION_LABELS,
+  type SolidFoodPreset,
+} from '@/lib/records';
 
 const BREAST_MODE_OPTIONS = [
   { value: 'direct', label: '亲喂' },
@@ -211,6 +218,33 @@ export function FeedingFields({
                   {ACCEPTANCE_LABELS[acc]}
                 </ChoiceCardButton>
               ))}
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-border/75 bg-muted/25 p-3">
+            <label htmlFor="solid-first-try" className="flex cursor-pointer items-center gap-2.5">
+              <Checkbox
+                id="solid-first-try"
+                checked={state.firstTry}
+                onCheckedChange={(checked) => onChange({ firstTry: checked === true })}
+              />
+              <span className="text-sm font-medium text-foreground">首次尝试该新食材（开启 3 天排敏观察）</span>
+            </label>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">排敏反应观察（可选）</p>
+              <div className="grid grid-cols-3 gap-2">
+                {(['none', 'watch', 'allergic'] as const).map((rx) => (
+                  <ChoiceCardButton
+                    key={rx}
+                    tone="feeding"
+                    active={state.reaction === rx}
+                    onClick={() => onChange({ reaction: state.reaction === rx ? '' : rx })}
+                  >
+                    {SOLID_REACTION_LABELS[rx]}
+                  </ChoiceCardButton>
+                ))}
+              </div>
             </div>
           </div>
         </div>

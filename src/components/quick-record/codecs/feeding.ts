@@ -14,6 +14,7 @@ import type {
   FeedingSubtype,
   SmartDefaults,
   SolidAcceptance,
+  SolidReaction,
 } from '@/lib/records';
 import { combineLocalDateTimeToISO } from '@/lib/time';
 
@@ -26,6 +27,8 @@ export interface FeedingFormState {
   solidFood: string;
   solidAmount: string;
   acceptance: SolidAcceptance | '';
+  firstTry: boolean;
+  reaction: SolidReaction | '';
 }
 
 interface FeedingBuildContext {
@@ -52,6 +55,8 @@ export function createDefaultFeedingForm(initialSubtype?: string, defaults?: Sma
     solidFood: '',
     solidAmount: '',
     acceptance: '',
+    firstTry: false,
+    reaction: '',
   };
 }
 
@@ -66,6 +71,8 @@ export function feedingFormFromRecord(record: FeedingRecord, defaults?: SmartDef
     solidFood: record.solid_food ?? '',
     solidAmount: record.solid_amount ?? '',
     acceptance: record.acceptance ?? '',
+    firstTry: record.first_try ?? false,
+    reaction: record.reaction ?? '',
   };
 }
 
@@ -126,6 +133,8 @@ export function validateAndBuildFeedingSubmission(
       solid_food: state.solidFood.trim(),
       solid_amount: state.solidAmount.trim() || null,
       acceptance: state.acceptance || null,
+      first_try: state.firstTry,
+      reaction: state.reaction || null,
       recorded_at: recordedAt,
       note: noteResult.note,
     };

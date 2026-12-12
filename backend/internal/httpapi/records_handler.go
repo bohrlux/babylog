@@ -122,6 +122,7 @@ func (h *recordsHandler) registerRoutes(group *gin.RouterGroup) {
 	group.GET("/operations/:operationId", h.saveOperation)
 	group.POST("/operations/:operationId", h.saveOperation)
 	group.GET("/defaults", h.getDefaults)
+	group.GET("/feeding/solids-summary", h.getSolidsSummary)
 	group.POST("/batch", h.batchCreate)
 
 	registerRecordRoutes(group, "/feeding", h, recordCRUD[records.FeedingRecord, records.FeedingInput, records.FeedingDailySummary]{
@@ -166,6 +167,20 @@ func (h *recordsHandler) getDefaults(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, defaults)
+}
+
+// getSolidsSummary 处理 GET /api/babies/:babyId/records/feeding/solids-summary，汇总返回宝宝辅食排敏观察与已解锁食材清单。
+func (h *recordsHandler) getSolidsSummary(c *gin.Context) {
+	babyID, ok := mustBabyID(c)
+	if !ok {
+		return
+	}
+	summary, err := h.recordStore.GetSolidsSummary(c.Request.Context(), babyID)
+	if err != nil {
+		writeAPIError(c, h.logger, "getSolidsSummary", err)
+		return
+	}
+	c.JSON(http.StatusOK, summary)
 }
 
 // batchCreate 处理 POST /api/babies/:babyId/records/batch，在单事务内原子创建多条喂养与护理记录（201 / 400）。

@@ -451,7 +451,7 @@ func listPointRecords[T any, S any](s *Store, ctx context.Context, babyID int64,
 
 var feedingUpdateCols = []string{
 	"subtype", "feeding_mode", "breast_side", "amount_ml", "duration_min",
-	"solid_food", "solid_amount", "acceptance", "recorded_at", "note", "updated_at",
+	"solid_food", "solid_amount", "acceptance", "first_try", "reaction", "recorded_at", "note", "updated_at",
 }
 
 // buildFeedingRecord 根据已通过校验的喂养输入构造待插入模型，供单条创建与批量写入共享。
@@ -466,6 +466,8 @@ func buildFeedingRecord(babyID int64, clean FeedingInput, ts string) FeedingReco
 		SolidFood:   clean.SolidFood,
 		SolidAmount: clean.SolidAmount,
 		Acceptance:  clean.Acceptance,
+		FirstTry:    clean.FirstTry,
+		Reaction:    clean.Reaction,
 		RecordedAt:  clean.RecordedAt,
 		Note:        clean.Note,
 		CreatedAt:   ts,
@@ -504,6 +506,8 @@ func (s *Store) UpdateFeeding(ctx context.Context, babyID, id int64, in FeedingI
 		rec.SolidFood = clean.SolidFood
 		rec.SolidAmount = clean.SolidAmount
 		rec.Acceptance = clean.Acceptance
+		rec.FirstTry = clean.FirstTry
+		rec.Reaction = clean.Reaction
 		rec.RecordedAt = clean.RecordedAt
 		rec.Note = clean.Note
 		rec.UpdatedAt = timeutil.FormatUTC(now)
