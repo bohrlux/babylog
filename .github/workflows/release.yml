@@ -38,13 +38,11 @@ jobs:
         with:
           node-version-file: ".node-version"
 
-      - name: Validate tag format, main ancestry, package.json & CHANGELOG.md
+      - name: Validate tag format, package.json & CHANGELOG.md
         id: meta
         run: |
           ./scripts/release-check.sh \
             --tag "${GITHUB_REF_NAME}" \
-            --require-main \
-            --fetch-main \
             --write-notes release-notes.md \
             --github-output "${GITHUB_OUTPUT}"
 

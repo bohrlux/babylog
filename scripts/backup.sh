@@ -7,7 +7,10 @@ REPO_ROOT=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd)
 CLI_DEPLOY_HOST="${DEPLOY_HOST:-}"
 CLI_BACKUP_DIR="${BACKUP_DIR:-}"
 CLI_BACKUP_CONTAINER="${BACKUP_CONTAINER:-}"
-if [ -f "$REPO_ROOT/.env.deploy" ]; then . "$REPO_ROOT/.env.deploy"; fi
+if [ -f "$REPO_ROOT/.env.deploy" ]; then
+  # shellcheck disable=SC1091
+  . "$REPO_ROOT/.env.deploy"
+fi
 [ -z "$CLI_DEPLOY_HOST" ] || DEPLOY_HOST="$CLI_DEPLOY_HOST"
 [ -z "$CLI_BACKUP_DIR" ] || BACKUP_DIR="$CLI_BACKUP_DIR"
 [ -z "$CLI_BACKUP_CONTAINER" ] || BACKUP_CONTAINER="$CLI_BACKUP_CONTAINER"
@@ -23,6 +26,7 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+# shellcheck disable=SC2088
 case "$BACKUP_DIR" in '~') BACKUP_DIR="$HOME" ;; '~/'*) BACKUP_DIR="$HOME/${BACKUP_DIR#~/}" ;; esac
 [ -n "${DEPLOY_HOST:-}" ] || { echo '错误: 请配置 DEPLOY_HOST' >&2; exit 1; }
 case "$DEPLOY_HOST" in -*) echo '错误: SSH 目标不可作为选项' >&2; exit 1 ;; *[[:space:]]*) echo '错误: SSH 目标包含空白字符' >&2; exit 1 ;; esac
