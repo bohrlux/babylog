@@ -69,9 +69,11 @@
 | 日常记录 | `daily_records_test.go` / `TestRecordsBatchCreateAtomicityAndSummaryIntegration` | 正常主流程 | 批量补录混合/单边与 20 条上限原子落库，联动验证列表、每日小计、看板、默认值与多宝宝隔离 |
 | 日常记录 | `daily_records_test.go` / `TestFeedingAndHealthFilteredPaginationSummaries` | 边界/变体 | 喂养 7d/30d 过滤、超尾页空 JSON、稀疏跨月分页完整小计、健康逗号多子类型隔离与非法 token 400 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsSmartDefaultsStarterAndEvolution` | 边界/变体 | 空历史冷启动默认值与多品类历史演进（Top-3 奶量破平局、亲喂换侧、辅食/用药去重保最新份量剂量、睡眠中位数、护理去重限 5 条） |
+| 日常记录 | `daily_records_test.go` / `TestRecordsKeywordSearchAndCustomDateRange` | 边界/变体 | 四类记录关键词搜索（含通配符转义）、自定义本地日期闭区间与匹配每日小计 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsAuthOnboardingAndQueryParamGuards` | 失败/拒绝 | 未认证 401、未知/跨宝宝与跨账号 `:babyId` 404、非法列表查询参数/`:id` 400 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsFutureClockSkewAndInvalidPayloads` | 失败/拒绝 | 四大品类 POST/PUT 超前 5 分钟未来时间与非法载荷全部 400 零脏写 |
 | 日常记录 | `daily_records_test.go` / `TestRecordsBatchCreateValidationRollbackAndAuthGuards` | 失败/拒绝 | 批量补录鉴权/强制改密/跨宝宝隔离、空批与超限拒绝及混合非法项整事务回滚零脏写 |
+| 日常记录 | `daily_records_test.go` / `TestRecordsSearchAndCustomDateValidationGuards` | 失败/拒绝 | 互斥范围、单边/非法/倒序/超366天日期及超80字关键词全部返回 400 |
 | 保存确认 | `reliable_record_save_test.go` / `TestReliableRecordSaveReconcile` | 正常主流程 | 响应丢失、并发去重、批量/睡眠/健康回读与数据库重开后的原回执 |
 | 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversInviteAndRevoke` | 正常主流程 | 指定账号/宝宝接受、撤回和旧邀请重放不恢复，管理员无默认访问 |
 | 宝宝照护者 | `baby_caregivers_test.go` / `TestBabyCaregiversPermissionMatrix` | 边界/变体 | 三角色读写/导出/计时/提醒/管理矩阵、来源回读 |

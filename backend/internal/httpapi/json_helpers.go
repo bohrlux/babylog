@@ -189,6 +189,9 @@ func parseListFilter(c *gin.Context) (records.ListFilter, bool) {
 	return records.ListFilter{
 		Subtype:   c.Query("subtype"),
 		Range:     c.Query("range"),
+		StartRaw:  c.Query("start"),
+		EndRaw:    c.Query("end"),
+		Query:     c.Query("q"),
 		Loc:       loc,
 		LimitRaw:  c.Query("limit"),
 		OffsetRaw: c.Query("offset"),

@@ -287,6 +287,9 @@ export function getTemperatureSeverity(temp: number): {
 interface ListParams {
   subtype?: string;
   range?: RecordRange;
+  start?: string;
+  end?: string;
+  q?: string;
   limit?: number;
   offset?: number;
 }
@@ -297,11 +300,16 @@ async function fetchRecordList<C extends RecordCategory>(
   params: ListParams,
   signal?: AbortSignal,
 ): Promise<ListResult<RecordOf<C>, DailySummaryOf<C>>> {
+  const hasCustomDates = Boolean(params.start && params.end);
+  const trimmedQ = params.q?.trim();
   return babyApiRequest<ListResult<RecordOf<C>, DailySummaryOf<C>>>(babyId, `/records/${category}`, {
     tz: true,
     query: {
       subtype: params.subtype && params.subtype !== 'all' ? params.subtype : undefined,
-      range: params.range,
+      range: hasCustomDates ? undefined : params.range,
+      start: hasCustomDates ? params.start : undefined,
+      end: hasCustomDates ? params.end : undefined,
+      q: trimmedQ ? trimmedQ : undefined,
       limit: params.limit,
       offset: params.offset,
     },
@@ -331,6 +339,9 @@ const PAGE_SIZE = 20;
 interface InfiniteListParams {
   subtype?: string;
   range?: RecordRange;
+  start?: string;
+  end?: string;
+  q?: string;
 }
 
 /** 合并分页列表的所有页数据：按 ID 去重记录并汇总各本地自然日的完整小计。 */

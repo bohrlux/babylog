@@ -3,6 +3,7 @@ package integration_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -730,6 +731,91 @@ func TestRecordsSmartDefaultsStarterAndEvolution(t *testing.T) {
 }
 
 /*
+ * Spec: daily-records / Keyword search and custom date range filtering for record lists / Filter records by keyword across note and category text fields; Filter records by custom inclusive local date range
+ * 测试场景：验证四类日常记录的关键词搜索（含 %/_ 字面量转义）、自定义本地日期闭区间筛选（含跨夜睡眠）及同步过滤每日小计。
+ * 业务背景：家长复盘过敏食材、退烧药或查找历史某段时间记录时，列表需按关键词与任意日期区间过滤并保持每日小计与匹配条数一致。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆（2026-07-15，female）
+ * - 前置业务记录：含不同日期与特殊字符备注的配方奶/辅食、跨夜睡眠、自定义护理、用药与出牙记录
+ * 测试目标：
+ * 1. 验证关键词搜索在喂养/护理/健康分类中命中备注与专属文本字段（辅食名、护理标题、药名/剂量、出牙），且每日小计仅统计命中记录。
+ * 2. 验证含字面量 % 和 _ 的关键词不会当作通配符误匹配其他记录。
+ * 3. 验证自定义 start/end 本地闭区间精确筛选不同历史日期记录，并与跨夜睡眠产生正确交集。
+ */
+func TestRecordsKeywordSearchAndCustomDateRange(t *testing.T) {
+	t.Parallel()
+
+	app := NewTestApp(t)
+	s := app.Scenario()
+	b := s.EnsureBaby()
+	client := app.Client()
+
+	// 前置造数：构造多日多品类记录，包含特殊通配符字符与跨夜睡眠。
+	s.AddFormula(120, "2026-11-23T00:30:00Z", "普通配方奶")
+	s.AddFormula(150, "2026-11-23T01:00:00Z", "喝了50%奶")
+	s.AddSolid("蛋黄泥", "半碗", "like", "2026-10-10T04:00:00Z")
+	s.AddSleep(records.SleepSubtypeNight, "2026-11-20T14:00:00Z", "2026-11-20T22:00:00Z") // 11-20 22:00 -> 11-21 06:00
+	s.AddSleep(records.SleepSubtypeNap, "2026-11-18T05:00:00Z", "2026-11-18T06:00:00Z", "外婆哄睡")
+	s.AddOtherCare("做抚触", "2026-11-22T04:00:00Z")
+	s.AddMedicine("美林", "2.5ml", "2026-11-21T04:00:00Z")
+	s.AddMedicine("维生素D3", "1粒", "2026-11-21T05:00:00Z")
+	s.AddTooth("下中切牙", "2026-11-21T06:00:00Z")
+
+	// 1. 验证四类关键词跨备注与专属文本字段命中，且每日小计仅统计命中条数。
+	feedSolid := DecodeOK[records.ListResult[records.FeedingRecord, records.FeedingDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/feeding?range=all&tz=Asia/Shanghai&q="+url.QueryEscape("蛋黄"))),
+	)
+	if feedSolid.Total != 1 || len(feedSolid.Items) != 1 || feedSolid.DailySummaries["2026-10-10"].SolidCount != 1 {
+		t.Fatalf("喂养辅食关键词过滤异常：%+v", feedSolid)
+	}
+
+	careMatch := DecodeOK[records.ListResult[records.CareRecord, records.CareDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/care?range=all&tz=Asia/Shanghai&q="+url.QueryEscape("抚触"))),
+	)
+	if careMatch.Total != 1 || careMatch.DailySummaries["2026-11-22"].OtherCount != 1 {
+		t.Fatalf("护理标题关键词过滤异常：%+v", careMatch)
+	}
+
+	medMatch := DecodeOK[records.ListResult[records.HealthRecord, records.HealthDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/health?range=all&tz=Asia/Shanghai&q="+url.QueryEscape("美林"))),
+	)
+	if medMatch.Total != 1 || medMatch.DailySummaries["2026-11-21"].TotalCount != 1 || medMatch.DailySummaries["2026-11-21"].MedicineCount != 1 {
+		t.Fatalf("健康药名关键词及小计隔离异常：%+v", medMatch)
+	}
+
+	// 2. 验证 % 字面量搜索只匹配真实含 % 的记录，每日小计仅含命中的 150ml（不含同日 120ml）。
+	pctMatch := DecodeOK[records.ListResult[records.FeedingRecord, records.FeedingDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/feeding?range=all&tz=Asia/Shanghai&q="+url.QueryEscape("50%"))),
+	)
+	if pctMatch.Total != 1 || pctMatch.DailySummaries["2026-11-23"].TotalML != 150 || pctMatch.DailySummaries["2026-11-23"].TotalCount != 1 {
+		t.Fatalf("通配符字面量搜索及小计异常：total=%d sum=%+v", pctMatch.Total, pctMatch.DailySummaries)
+	}
+
+	// 3. 验证自定义起止日期闭区间（2026-11-21 至 2026-11-21）命中跨夜睡眠且排除 11-18 睡眠与 11-23 喂养。
+	sleepCustom := DecodeOK[records.ListResult[records.SleepRecord, records.SleepDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/sleep?start=2026-11-21&end=2026-11-21&tz=Asia/Shanghai")),
+	)
+	if sleepCustom.Total != 1 || sleepCustom.DailySummaries["2026-11-21"].NightMin != 360 {
+		t.Fatalf("自定义日期区间跨夜睡眠交集异常：total=%d sum=%+v", sleepCustom.Total, sleepCustom.DailySummaries)
+	}
+
+	feedCustom := DecodeOK[records.ListResult[records.FeedingRecord, records.FeedingDailySummary]](
+		t,
+		client.Get(t, babyPath(b.ID, "/records/feeding?start=2026-10-10&end=2026-10-10&tz=Asia/Shanghai")),
+	)
+	if feedCustom.Total != 1 || len(feedCustom.Items) != 1 {
+		t.Fatalf("自定义日期区间喂养筛选异常：total=%d len=%d", feedCustom.Total, len(feedCustom.Items))
+	}
+}
+
+/*
  * Spec: daily-records / Authenticated access and baby-profile precondition for records / Reject unauthenticated record request; Reject record write before baby onboarding; Reject record access for foreign baby ID
  * Spec: daily-records / Filtered, timezone-scoped listing with pagination and daily subtotals / Reject unknown record ID on update or delete
  * 测试场景：验证日常记录接口的未认证门禁（401）、未建档与跨用户/跨宝宝越权拦截（404），以及非法分页/范围/子类型/时区与路径参数校验（400）。
@@ -1002,5 +1088,39 @@ func TestRecordsBatchCreateValidationRollbackAndAuthGuards(t *testing.T) {
 	}
 	if got := CountRows[records.CareRecord](t, app, ""); got != 0 {
 		t.Fatalf("批量校验失败回滚后 care_records 应为 0 行，实际 %d", got)
+	}
+}
+
+/*
+ * Spec: daily-records / Keyword search and custom date range filtering for record lists / Reject invalid keyword or custom date range parameters
+ * 测试场景：验证记录列表接口对互斥时间参数、缺失边界、非法/倒序日期、超 366 天跨度及超长搜索关键词的 400 拒绝。
+ * 业务背景：防止无效查询参数穿透到日期切分或 LIKE 构造中，保障列表筛选契约边界清晰且返回可读中文提示。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：默认档案小汤圆（2026-07-15，female）
+ * - 前置业务记录：无
+ * 测试目标：
+ * 1. 验证同时传 range 与 start/end、只传单边日期、非法或倒序日期、超过 366 天及超 80 字 q 均返回 400 中文错误。
+ */
+func TestRecordsSearchAndCustomDateValidationGuards(t *testing.T) {
+	t.Parallel()
+
+	app := NewTestApp(t)
+	b := app.Scenario().EnsureBaby()
+	client := app.Client()
+
+	tooLongQ := url.QueryEscape(strings.Repeat("奶", 81))
+	// 1. 逐一验证全部非法关键词与自定义起止日期组合均返回 400。
+	for _, bad := range []string{
+		"/records/feeding?range=7d&start=2026-11-20&end=2026-11-23",
+		"/records/feeding?start=2026-11-20",
+		"/records/feeding?end=2026-11-23",
+		"/records/sleep?start=2026-13-01&end=2026-11-23",
+		"/records/care?start=2026-11-23&end=2026-11-20",
+		"/records/health?start=2025-11-22&end=2026-11-23",
+		"/records/feeding?q=" + tooLongQ,
+	} {
+		client.Get(t, babyPath(b.ID, bad)).RequireError(t, http.StatusBadRequest, "")
 	}
 }

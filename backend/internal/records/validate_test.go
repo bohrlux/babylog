@@ -395,3 +395,74 @@ func TestParseListPagination(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeSearchLikePattern(t *testing.T) {
+	validCases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"空字符串关闭搜索", "   ", ""},
+		{"普通中英文转小写", "  Meilin美林  ", "%meilin美林%"},
+		{"转义通配符与反斜杠", `50%_a\b`, `%50\%\_a\\b%`},
+		{"刚好80字符通过", strings.Repeat("药", maxSearchQueryLength), "%" + strings.Repeat("药", maxSearchQueryLength) + "%"},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := normalizeSearchLikePattern(tc.raw)
+			if err != nil {
+				t.Fatalf("预期通过，实际报错：%v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("预期 %q，实际 %q", tc.want, got)
+			}
+		})
+	}
+
+	if _, err := normalizeSearchLikePattern(strings.Repeat("a", maxSearchQueryLength+1)); err == nil {
+		t.Fatalf("超过 80 字符的搜索词应返回 ValidationError")
+	} else {
+		assertValidationErr(t, "超长搜索关键词", err)
+	}
+}
+
+func TestResolveListBounds(t *testing.T) {
+	shanghai, err := timeutil.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatalf("load shanghai: %v", err)
+	}
+	store := &Store{now: func() time.Time { return time.Date(2026, 11, 23, 2, 0, 0, 0, time.UTC) }}
+
+	startUTC, endUTC, hasRange, err := store.resolveListBounds("", "2026-11-20", "2026-11-22", shanghai)
+	if err != nil {
+		t.Fatalf("合法自定义日期预期通过：%v", err)
+	}
+	if !hasRange || startUTC != "2026-11-19T16:00:00Z" || endUTC != "2026-11-22T16:00:00Z" {
+		t.Fatalf("自定义日期 UTC 边界异常：hasRange=%v start=%s end=%s", hasRange, startUTC, endUTC)
+	}
+
+	// 刚好 366 天（含起止两日）通过
+	if _, _, _, err := store.resolveListBounds("", "2025-11-23", "2026-11-23", shanghai); err != nil {
+		t.Fatalf("366 天闭区间上限应允许通过：%v", err)
+	}
+
+	invalid := []struct {
+		name     string
+		rangeRaw string
+		startRaw string
+		endRaw   string
+	}{
+		{"同时传预设与自定义", "7d", "2026-11-20", "2026-11-22"},
+		{"缺少结束日期", "", "2026-11-20", ""},
+		{"缺少开始日期", "", "", "2026-11-22"},
+		{"非法日期格式", "", "2026/11/20", "2026-11-22"},
+		{"结束早于开始", "", "2026-11-22", "2026-11-20"},
+		{"超过366天上限", "", "2025-11-22", "2026-11-23"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := store.resolveListBounds(tc.rangeRaw, tc.startRaw, tc.endRaw, shanghai)
+			assertValidationErr(t, tc.name, err)
+		})
+	}
+}

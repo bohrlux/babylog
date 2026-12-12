@@ -7,11 +7,13 @@ import (
 )
 
 const (
-	// 文本长度、批量上限与包内列表分页边界（maxListLimit 与前端列表/生长曲线查询上限对齐）。
-	MaxNoteLength       = 500
-	MaxBatchCreateItems = 20
-	defaultListLimit    = 20
-	maxListLimit        = 100
+	// 文本长度、搜索与自定义日期跨度上限及列表分页边界（maxListLimit 与前端列表/生长曲线查询上限对齐）。
+	MaxNoteLength        = 500
+	MaxBatchCreateItems  = 20
+	maxSearchQueryLength = 80
+	maxCustomRangeDays   = 366
+	defaultListLimit     = 20
+	maxListLimit         = 100
 
 	// 喂养、睡眠与健康体格字段的包内业务合法区间边界。
 	minMilkML       = 1
@@ -270,10 +272,13 @@ type BatchCreateResult struct {
 	Cares    []CareRecord    `json:"cares"`
 }
 
-// ListFilter 表示记录列表查询的原始筛选、时区与分页参数，由 [Store] 统一校验合法区间并补齐默认值。
+// ListFilter 表示记录列表查询的原始筛选、关键词、时区与分页参数，由 [Store] 统一校验合法区间并补齐默认值。
 type ListFilter struct {
 	Subtype   string
 	Range     string // 日期范围枚举：today / 7d / 30d / all
+	StartRaw  string // 自定义本地开始日期（YYYY-MM-DD，与 Range 互斥）
+	EndRaw    string // 自定义本地结束日期（YYYY-MM-DD，含当日，最长 366 天）
+	Query     string // 关键词搜索（最多 80 个字符，匹配备注与分类文本字段）
 	Loc       *time.Location
 	LimitRaw  string // 分页大小（空串默认 20，合法范围 1..100）
 	OffsetRaw string // 分页偏移量（空串默认 0，合法范围 >= 0）

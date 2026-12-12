@@ -1,12 +1,25 @@
-import { AlertCircle, CopyPlus, type LucideIcon, PencilIcon, PlusIcon, RotateCw, Trash2Icon } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { differenceInCalendarDays, subDays } from 'date-fns';
+import {
+  AlertCircle,
+  CopyPlus,
+  type LucideIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCw,
+  Search,
+  Trash2Icon,
+  X,
+} from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { LittleMoments } from '@/components/brand/little-moments';
 import { DeleteConfirmDialog } from '@/components/delete-confirm-dialog';
 import { ListPageCard } from '@/components/list-page-card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { QuickChip } from '@/components/ui/choice-controls';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Empty, EmptyActions, EmptyDescription, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -24,7 +37,7 @@ import {
   useDeleteRecordMutation,
   useRecordListQuery,
 } from '@/lib/records';
-import { formatDateGroupLabel } from '@/lib/time';
+import { formatDateGroupLabel, formatLocalDateKey, parseLocalDateKey } from '@/lib/time';
 import { cn } from '@/lib/utils';
 import { useOverlayStore } from '@/stores/overlays';
 
@@ -49,19 +62,31 @@ function groupItemsByDateKey<T>(items: readonly T[], getDateKey: (item: T) => st
 function RangeFilterPills({
   options,
   value,
-  onChange,
+  isCustom,
+  onSelectPreset,
+  onSelectCustom,
 }: {
   readonly options: readonly RecordRange[];
   readonly value: RecordRange;
-  readonly onChange: (next: RecordRange) => void;
+  readonly isCustom: boolean;
+  readonly onSelectPreset: (next: RecordRange) => void;
+  readonly onSelectCustom: () => void;
 }) {
   return (
     <fieldset className="flex flex-wrap items-center gap-1 border-0 p-0" aria-label="时间范围筛选">
       {options.map((range) => (
-        <QuickChip key={range} variant="outline" active={value === range} onClick={() => onChange(range)}>
+        <QuickChip
+          key={range}
+          variant="outline"
+          active={!isCustom && value === range}
+          onClick={() => onSelectPreset(range)}
+        >
           {RANGE_LABELS[range]}
         </QuickChip>
       ))}
+      <QuickChip variant="outline" active={isCustom} onClick={onSelectCustom}>
+        自定义
+      </QuickChip>
     </fieldset>
   );
 }
@@ -350,11 +375,46 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
 
   const [filter, setFilter] = useState('all');
   const [range, setRange] = useState<RecordRange>(defaultRange);
+  const [rangeMode, setRangeMode] = useState<'preset' | 'custom'>('preset');
+  const [customStart, setCustomStart] = useState(() => formatLocalDateKey(subDays(new Date(), 6)));
+  const [customEnd, setCustomEnd] = useState(() => formatLocalDateKey(new Date()));
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [deleting, setDeleting] = useState<RecordOf<C> | null>(null);
 
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (!trimmed) {
+      setDebouncedQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  const todayMaxDate = formatLocalDateKey(new Date());
+  const customRangeValidation = (() => {
+    if (rangeMode !== 'custom') return { valid: false, error: '' };
+    const startDate = parseLocalDateKey(customStart);
+    const endDate = parseLocalDateKey(customEnd);
+    if (!startDate || !endDate) return { valid: false, error: '请选择有效的起止日期' };
+    if (endDate < startDate) return { valid: false, error: '结束日期不能早于开始日期' };
+    if (differenceInCalendarDays(endDate, startDate) >= 366) {
+      return { valid: false, error: '自定义筛选跨度最多 366 天' };
+    }
+    return { valid: true, error: '' };
+  })();
+
   const querySubtype = filter === 'all' ? (allSubtypeFilter ?? 'all') : filter;
-  const listQuery = useRecordListQuery(category, { subtype: querySubtype, range });
+  const listQuery = useRecordListQuery(category, {
+    subtype: querySubtype,
+    range: rangeMode === 'custom' ? undefined : range,
+    start: rangeMode === 'custom' && customRangeValidation.valid ? customStart : undefined,
+    end: rangeMode === 'custom' && customRangeValidation.valid ? customEnd : undefined,
+    q: debouncedQuery || undefined,
+  });
   const deleteMutation = useDeleteRecordMutation();
+  const hasActiveSearchOrCustom = Boolean(debouncedQuery) || rangeMode === 'custom' || filter !== 'all';
 
   const { items, total, dailySummaries } = flattenInfiniteList(listQuery.data);
   const groups = props.layout === 'flat' ? [] : groupItemsByDateKey(items, props.getDateKey);
@@ -478,8 +538,76 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
             </TabsList>
           </Tabs>
         }
-        actions={<RangeFilterPills options={rangeOptions} value={range} onChange={setRange} />}
+        actions={
+          <RangeFilterPills
+            options={rangeOptions}
+            value={range}
+            isCustom={rangeMode === 'custom'}
+            onSelectPreset={(next) => {
+              setRangeMode('preset');
+              setRange(next);
+            }}
+            onSelectCustom={() => setRangeMode('custom')}
+          />
+        }
       >
+        <div className="flex flex-col gap-2.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <Input
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              maxLength={80}
+              placeholder="搜索备注、辅食、药品或护理关键词…"
+              aria-label="搜索记录关键词"
+              className="pr-9 pl-9"
+            />
+            {searchInput ? (
+              <button
+                type="button"
+                aria-label="清空搜索关键词"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedQuery('');
+                }}
+                className="absolute top-1/2 right-2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <X className="size-3.5" />
+              </button>
+            ) : null}
+          </div>
+
+          {rangeMode === 'custom' ? (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/75 bg-muted/25 px-3 py-2">
+              <DatePicker
+                value={customStart}
+                onChange={setCustomStart}
+                max={todayMaxDate}
+                size="sm"
+                ariaLabel="筛选开始日期"
+                className="w-36"
+              />
+              <span className="text-xs text-muted-foreground">至</span>
+              <DatePicker
+                value={customEnd}
+                onChange={setCustomEnd}
+                max={todayMaxDate}
+                size="sm"
+                ariaLabel="筛选结束日期"
+                className="w-36"
+              />
+              {customRangeValidation.error ? (
+                <span role="alert" className="text-xs text-destructive">
+                  {customRangeValidation.error}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
         {listQuery.isLoading ? (
           <RecordListSkeleton flat={isFlat} />
         ) : listQuery.isError && items.length === 0 ? (
@@ -492,14 +620,29 @@ export function RecordListPage<C extends RecordCategory>(props: RecordListPagePr
             <EmptyMedia>
               <LittleMoments className="max-w-44" />
             </EmptyMedia>
-            <EmptyTitle>{emptyTitle}</EmptyTitle>
-            <EmptyDescription>{emptyDescription}</EmptyDescription>
+            <EmptyTitle>{debouncedQuery ? '没有找到匹配的记录' : emptyTitle}</EmptyTitle>
+            <EmptyDescription>
+              {debouncedQuery ? `未找到包含「${debouncedQuery}」的记录，可调整关键词或时间范围。` : emptyDescription}
+            </EmptyDescription>
             <EmptyActions>
               <Button disabled={readOnly} onClick={handleOpenCreate}>
                 <Icon className="size-4" />
                 {createButtonLabel}
               </Button>
-              {range !== 'all' ? (
+              {hasActiveSearchOrCustom ? (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setFilter('all');
+                    setRangeMode('preset');
+                    setRange('all');
+                    setSearchInput('');
+                    setDebouncedQuery('');
+                  }}
+                >
+                  重置筛选
+                </Button>
+              ) : range !== 'all' ? (
                 <Button variant="outline" onClick={() => setRange('all')}>
                   查看全部时间
                 </Button>

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 
@@ -42,17 +43,88 @@ var (
 	sleepSubtypes   = []string{SleepSubtypeNap, SleepSubtypeNight}
 	careSubtypes    = []string{CareSubtypeDiaper, CareSubtypeBath, CareSubtypeOther}
 	healthSubtypes  = []string{HealthSubtypeTemperature, HealthSubtypeMedicine, HealthSubtypeGrowth, HealthSubtypeTeeth}
+
+	feedingSearchCols = []string{"note", "solid_food", "solid_amount"}
+	sleepSearchCols   = []string{"note"}
+	careSearchCols    = []string{"note", "care_title"}
+	healthSearchCols  = []string{"note", "medicine_name", "medicine_dosage", "tooth_note"}
 )
 
 // resolvedListFilter 封装已通过校验与默认值补齐的列表查询上下文。
 type resolvedListFilter struct {
-	loc      *time.Location
-	limit    int
-	offset   int
-	subtypes []string
-	startUTC string
-	endUTC   string
-	hasRange bool
+	loc         *time.Location
+	limit       int
+	offset      int
+	subtypes    []string
+	startUTC    string
+	endUTC      string
+	hasRange    bool
+	likePattern string
+}
+
+// normalizeSearchLikePattern 校验搜索关键词长度并转义 SQL LIKE 通配符，返回小写包裹通配符的匹配串。
+func normalizeSearchLikePattern(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if utf8.RuneCountInString(trimmed) > maxSearchQueryLength {
+		return "", &ValidationError{Message: fmt.Sprintf("搜索关键词不能超过 %d 个字符", maxSearchQueryLength)}
+	}
+	lowered := strings.ToLower(trimmed)
+	var b strings.Builder
+	b.Grow(len(lowered) + 4)
+	b.WriteByte('%')
+	for _, r := range lowered {
+		if r == '\\' || r == '%' || r == '_' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	b.WriteByte('%')
+	return b.String(), nil
+}
+
+// resolveListBounds 解析预设 range 或自定义闭区间 start/end 为 UTC [startUTC, endUTC) 边界。
+func (s *Store) resolveListBounds(rangeRaw, startRaw, endRaw string, loc *time.Location) (string, string, bool, error) {
+	rangeKey := strings.TrimSpace(rangeRaw)
+	startKey := strings.TrimSpace(startRaw)
+	endKey := strings.TrimSpace(endRaw)
+
+	if startKey != "" || endKey != "" {
+		if rangeKey != "" {
+			return "", "", false, &ValidationError{Message: "请勿同时传入预设时间范围与自定义起止日期"}
+		}
+		if startKey == "" || endKey == "" {
+			return "", "", false, &ValidationError{Message: "请同时提供开始日期和结束日期"}
+		}
+		st, err1 := time.ParseInLocation(timeutil.DateLayout, startKey, loc)
+		et, err2 := time.ParseInLocation(timeutil.DateLayout, endKey, loc)
+		if err1 != nil || err2 != nil {
+			return "", "", false, &ValidationError{Message: "日期格式无效，请使用 YYYY-MM-DD"}
+		}
+		if et.Before(st) {
+			return "", "", false, &ValidationError{Message: "结束日期不能早于开始日期"}
+		}
+		if !et.Before(st.AddDate(0, 0, maxCustomRangeDays)) {
+			return "", "", false, &ValidationError{Message: fmt.Sprintf("自定义筛选时间范围不能超过 %d 天", maxCustomRangeDays)}
+		}
+		windowEnd := et.AddDate(0, 0, 1)
+		return timeutil.FormatUTC(st), timeutil.FormatUTC(windowEnd), true, nil
+	}
+	return s.rangeBoundsUTC(rangeKey, loc)
+}
+
+// applyKeywordFilter 对静态白名单文本列施加参数化大小写不敏感 LIKE 过滤，绝不拼接用户输入列名。
+func (s *Store) applyKeywordFilter(q *gorm.DB, cols []string, likePattern string) *gorm.DB {
+	if likePattern == "" || len(cols) == 0 {
+		return q
+	}
+	group := s.db.Where(fmt.Sprintf("LOWER(COALESCE(%s, '')) LIKE ? ESCAPE '\\'", cols[0]), likePattern)
+	for _, col := range cols[1:] {
+		group = group.Or(fmt.Sprintf("LOWER(COALESCE(%s, '')) LIKE ? ESCAPE '\\'", col), likePattern)
+	}
+	return q.Where(group)
 }
 
 func parseListPagination(limitRaw, offsetRaw string) (int, int, error) {
@@ -252,26 +324,32 @@ func (s *Store) prepareListFilter(f ListFilter, allowedSubtypes []string, allowM
 	if err != nil {
 		return resolvedListFilter{}, err
 	}
-	startUTC, endUTC, hasRange, err := s.rangeBoundsUTC(strings.TrimSpace(f.Range), loc)
+	startUTC, endUTC, hasRange, err := s.resolveListBounds(f.Range, f.StartRaw, f.EndRaw, loc)
+	if err != nil {
+		return resolvedListFilter{}, err
+	}
+	likePattern, err := normalizeSearchLikePattern(f.Query)
 	if err != nil {
 		return resolvedListFilter{}, err
 	}
 	return resolvedListFilter{
-		loc:      loc,
-		limit:    limit,
-		offset:   offset,
-		subtypes: subtypes,
-		startUTC: startUTC,
-		endUTC:   endUTC,
-		hasRange: hasRange,
+		loc:         loc,
+		limit:       limit,
+		offset:      offset,
+		subtypes:    subtypes,
+		startUTC:    startUTC,
+		endUTC:      endUTC,
+		hasRange:    hasRange,
+		likePattern: likePattern,
 	}, nil
 }
 
 // queryPage 统一执行筛选计数与分页切片查询，返回当前页记录列表与满足条件的总条数。
-func queryPage[T any](s *Store, ctx context.Context, babyID int64, rf resolvedListFilter, overlap bool, orderBy string) ([]T, int64, error) {
+func queryPage[T any](s *Store, ctx context.Context, babyID int64, rf resolvedListFilter, searchCols []string, overlap bool, orderBy string) ([]T, int64, error) {
 	var model T
 	base := s.db.WithContext(ctx).Model(&model).Where("baby_id = ?", babyID)
 	base = applySubtypeFilter(base, rf.subtypes)
+	base = s.applyKeywordFilter(base, searchCols, rf.likePattern)
 	if rf.hasRange {
 		if overlap {
 			base = base.Where("ended_at > ? AND started_at < ?", rf.startUTC, rf.endUTC)
@@ -299,6 +377,7 @@ func queryPage[T any](s *Store, ctx context.Context, babyID int64, rf resolvedLi
 // pointListSpec 描述单类时刻型记录（喂养/护理/健康）在通用分页小计流程中的差异化配置与累加回调。
 type pointListSpec[T any, S any] struct {
 	allowedSubtypes []string
+	searchCols      []string
 	allowMulti      bool
 	invalidMsg      string
 	summaryOrderBy  string
@@ -316,7 +395,7 @@ func listPointRecords[T any, S any](s *Store, ctx context.Context, babyID int64,
 	}
 
 	// 1. 拉取当前分页记录。
-	items, total, err := queryPage[T](s, ctx, babyID, rf, false, "recorded_at DESC, id DESC")
+	items, total, err := queryPage[T](s, ctx, babyID, rf, spec.searchCols, false, "recorded_at DESC, id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -339,6 +418,7 @@ func listPointRecords[T any, S any](s *Store, ctx context.Context, babyID int64,
 			q = q.Order(spec.summaryOrderBy)
 		}
 		q = applySubtypeFilter(q, rf.subtypes)
+		q = s.applyKeywordFilter(q, spec.searchCols, rf.likePattern)
 		var allForDays []T
 		if err := q.Find(&allForDays).Error; err != nil {
 			return nil, err
@@ -439,6 +519,7 @@ func (s *Store) DeleteFeeding(ctx context.Context, babyID, id int64) error {
 func (s *Store) ListFeeding(ctx context.Context, babyID int64, f ListFilter) (*ListResult[FeedingRecord, FeedingDailySummary], error) {
 	return listPointRecords(s, ctx, babyID, f, pointListSpec[FeedingRecord, FeedingDailySummary]{
 		allowedSubtypes: feedingSubtypes,
+		searchCols:      feedingSearchCols,
 		invalidMsg:      "喂养子类型筛选参数无效",
 		recordedAt:      func(r FeedingRecord) string { return r.RecordedAt },
 		accumulate:      accumulateFeedingSummary,
@@ -506,7 +587,7 @@ func (s *Store) ListSleep(ctx context.Context, babyID int64, f ListFilter) (*Lis
 		return nil, err
 	}
 
-	items, total, err := queryPage[SleepRecord](s, ctx, babyID, rf, true, "started_at DESC, id DESC")
+	items, total, err := queryPage[SleepRecord](s, ctx, babyID, rf, sleepSearchCols, true, "started_at DESC, id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +613,7 @@ func (s *Store) ListSleep(ctx context.Context, babyID int64, f ListFilter) (*Lis
 		q := s.db.WithContext(ctx).Model(&SleepRecord{}).Where("baby_id = ?", babyID)
 		q = s.applyTimeRanges(q, ranges, true)
 		q = applySubtypeFilter(q, rf.subtypes)
+		q = s.applyKeywordFilter(q, sleepSearchCols, rf.likePattern)
 		var allForDays []SleepRecord
 		if err := q.Find(&allForDays).Error; err != nil {
 			return nil, err
@@ -659,6 +741,7 @@ func (s *Store) DeleteCare(ctx context.Context, babyID, id int64) error {
 func (s *Store) ListCare(ctx context.Context, babyID int64, f ListFilter) (*ListResult[CareRecord, CareDailySummary], error) {
 	return listPointRecords(s, ctx, babyID, f, pointListSpec[CareRecord, CareDailySummary]{
 		allowedSubtypes: careSubtypes,
+		searchCols:      careSearchCols,
 		invalidMsg:      "护理子类型筛选参数无效",
 		recordedAt:      func(r CareRecord) string { return r.RecordedAt },
 		accumulate:      accumulateCareSummary,
@@ -735,6 +818,7 @@ func (s *Store) DeleteHealth(ctx context.Context, babyID, id int64) error {
 func (s *Store) ListHealth(ctx context.Context, babyID int64, f ListFilter) (*ListResult[HealthRecord, HealthDailySummary], error) {
 	return listPointRecords(s, ctx, babyID, f, pointListSpec[HealthRecord, HealthDailySummary]{
 		allowedSubtypes: healthSubtypes,
+		searchCols:      healthSearchCols,
 		allowMulti:      true,
 		invalidMsg:      "健康子类型筛选参数无效",
 		summaryOrderBy:  "recorded_at DESC, id DESC",
