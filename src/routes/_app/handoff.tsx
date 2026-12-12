@@ -1,25 +1,33 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { Copy, ImageDown } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { DateTimeInputRow } from '@/components/date-time-input-row';
 import { EntityDrawer } from '@/components/entity-drawer';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { SegmentedControl } from '@/components/ui/choice-controls';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Spinner } from '@/components/ui/spinner';
+import { toast } from '@/components/ui/toast';
 import { useActiveBaby } from '@/lib/baby';
 import { useHandoffQuery } from '@/lib/handoff';
 import {
-  ACCEPTANCE_LABELS,
-  BREAST_SIDE_LABELS,
-  type CareRecord,
-  DIAPER_KIND_LABELS,
-  type EditableRecord,
-  type FeedingRecord,
-  type HealthRecord,
-  STOOL_COLOR_LABELS,
-  STOOL_CONSISTENCY_LABELS,
-} from '@/lib/records';
-import { combineLocalDateTimeToISO, formatLocalDateKey, getBrowserTimeZone } from '@/lib/time';
+  buildHandoffShareText,
+  copyTextToClipboard,
+  exportHandoffCardToPng,
+  formatHandoffDiaperLabel,
+  formatHandoffFeedingLabel,
+  formatHandoffMedicineLabel,
+} from '@/lib/handoff-share';
+import type { EditableRecord } from '@/lib/records';
+import {
+  combineLocalDateTimeToISO,
+  formatBabyAge,
+  formatLocalDateKey,
+  formatLocalDateTimeShort,
+  getBrowserTimeZone,
+} from '@/lib/time';
 import { useOverlayStore } from '@/stores/overlays';
 
 export const Route = createFileRoute('/_app/handoff')({ component: HandoffPage });
@@ -29,72 +37,111 @@ const modes = [
   { value: 'custom', label: '指定开始' },
 ] as const;
 type Event = { key: string; at: string; label: string; target: EditableRecord };
-function feedingLabel(r: FeedingRecord) {
-  return r.subtype === 'solid'
-    ? `辅食 ${r.solid_food ?? ''} ${r.solid_amount ?? ''} ${r.acceptance ? ACCEPTANCE_LABELS[r.acceptance] : ''}`
-    : r.feeding_mode === 'direct'
-      ? `亲喂 ${r.breast_side ? BREAST_SIDE_LABELS[r.breast_side] : ''} ${r.duration_min ?? 0}分钟`
-      : `${r.subtype === 'formula' ? '配方奶' : '瓶喂母乳'} ${r.amount_ml ?? 0}毫升`;
-}
-function medicineLabel(r: HealthRecord) {
-  return `用药 ${r.medicine_name ?? ''} ${r.medicine_dosage ?? ''}`;
-}
-function diaperLabel(r: CareRecord) {
-  return [
-    '换尿布',
-    r.diaper_kind ? DIAPER_KIND_LABELS[r.diaper_kind] : '',
-    r.stool_consistency ? STOOL_CONSISTENCY_LABELS[r.stool_consistency] : '',
-    r.stool_color ? STOOL_COLOR_LABELS[r.stool_color] : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-}
+
 function localTime(at: string) {
-  return new Date(at).toLocaleString('zh-CN');
+  return formatLocalDateTimeShort(at);
 }
 
-/** 交接把正式事件、进行中睡眠和待办分区展示，来源详情与编辑共用原始记录。 */
+/** 交接把正式事件、进行中睡眠和待办分区展示，支持一键复制微信文本与保存高清交接卡，来源详情与编辑共用原始记录。 */
 function HandoffPage() {
   const { activeBaby } = useActiveBaby();
   const [mode, setMode] = useState<'12' | '24' | 'custom'>('12');
-  const [window, setWindow] = useState<{ hours?: number; start?: string }>({ hours: 12 });
-  const [date, setDate] = useState(() => formatLocalDateKey(new Date())),
-    [time, setTime] = useState('00:00'),
-    [error, setError] = useState(''),
-    [selected, setSelected] = useState<Event | null>(null);
-  const query = useHandoffQuery(window),
-    data = query.data;
+  const [windowState, setWindowState] = useState<{ hours?: number; start?: string }>({ hours: 12 });
+  const [date, setDate] = useState(() => formatLocalDateKey(new Date()));
+  const [time, setTime] = useState('00:00');
+  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<Event | null>(null);
+  const [exportingPng, setExportingPng] = useState(false);
+  const [fallbackText, setFallbackText] = useState<string | null>(null);
+  const exportLockRef = useRef(false);
+
+  const query = useHandoffQuery(windowState);
+  const data = query.data;
+  const timeZone = getBrowserTimeZone();
+  const ageInfo = activeBaby ? formatBabyAge(activeBaby.birth_date) : null;
+
   const events: Event[] = data
     ? [
         ...data.records.feedings.map((record) => ({
           key: `feeding-${record.id}`,
           at: record.recorded_at,
-          label: feedingLabel(record),
+          label: formatHandoffFeedingLabel(record),
           target: { category: 'feeding' as const, record },
         })),
         ...data.records.medicines.map((record) => ({
           key: `health-${record.id}`,
           at: record.recorded_at,
-          label: medicineLabel(record),
+          label: formatHandoffMedicineLabel(record),
           target: { category: 'health' as const, record },
         })),
         ...data.records.diapers.map((record) => ({
           key: `care-${record.id}`,
           at: record.recorded_at,
-          label: diaperLabel(record),
+          label: formatHandoffDiaperLabel(record),
           target: { category: 'care' as const, record },
         })),
       ].sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key))
     : [];
   const currentSelected = selected ? (events.find((event) => event.key === selected.key) ?? null) : null;
   const canWrite = activeBaby?.access_role !== 'viewer';
+
+  async function handleCopyText() {
+    if (!data) return;
+    const text = buildHandoffShareText({
+      babyNickname: activeBaby?.nickname ?? '',
+      ageLabel: ageInfo?.ageLabel,
+      data,
+      timeZone,
+    });
+    const copied = await copyTextToClipboard(text);
+    if (copied) {
+      toast.success('已复制交接摘要文本', '可直接粘贴到微信发送给家人或照护者');
+    } else {
+      setFallbackText(text);
+    }
+  }
+
+  async function handleExportPng() {
+    if (!data || exportLockRef.current) return;
+    exportLockRef.current = true;
+    setExportingPng(true);
+    try {
+      await exportHandoffCardToPng({
+        babyNickname: activeBaby?.nickname ?? '',
+        ageLabel: ageInfo?.ageLabel,
+        data,
+        timeZone,
+      });
+      toast.success('交接摘要图片已保存');
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : '保存交接图片失败，请重试');
+    } finally {
+      exportLockRef.current = false;
+      setExportingPng(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">照护交接 · {activeBaby?.nickname}</h1>
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          {query.isFetching ? '更新中…' : '刷新摘要'}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" disabled={!data} onClick={() => void handleCopyText()}>
+            <Copy className="size-4" />
+            复制微信文本
+          </Button>
+          <Button variant="outline" size="sm" disabled={!data || exportingPng} onClick={() => void handleExportPng()}>
+            {exportingPng ? (
+              <Spinner className="size-4" aria-hidden="true" role="presentation" />
+            ) : (
+              <ImageDown className="size-4" />
+            )}
+            {exportingPng ? '生成中…' : '保存交接图片'}
+          </Button>
+          <Button variant="outline" size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+            {query.isFetching ? '更新中…' : '刷新摘要'}
+          </Button>
+        </div>
       </div>
       <Card>
         <CardHeader>
@@ -108,7 +155,7 @@ function HandoffPage() {
             onChange={(value) => {
               setMode(value);
               setError('');
-              if (value !== 'custom') setWindow({ hours: Number(value) });
+              if (value !== 'custom') setWindowState({ hours: Number(value) });
             }}
           />
           {mode === 'custom' && (
@@ -122,7 +169,7 @@ function HandoffPage() {
                   return;
                 }
                 setError('');
-                setWindow({ start });
+                setWindowState({ start });
               }}
             >
               <DateTimeInputRow
@@ -139,11 +186,9 @@ function HandoffPage() {
               <Button type="submit">查看此后记录</Button>
             </form>
           )}
-          <p className="text-sm text-muted-foreground">
-            时区：{getBrowserTimeZone()}。最多查看过去七天；仅含服务器已确认记录。
-          </p>
+          <p className="text-sm text-muted-foreground">时区：{timeZone}。最多查看过去七天；仅含服务器已确认记录。</p>
           {data && (
-            <p className="text-sm">
+            <p className="text-sm tabular-nums">
               {localTime(data.records.started_at)} — {localTime(data.records.updated_at)} · 最近成功更新{' '}
               {new Date(query.dataUpdatedAt).toLocaleTimeString('zh-CN')}
             </p>
@@ -154,7 +199,7 @@ function HandoffPage() {
         </CardContent>
       </Card>
       {query.isLoading ? (
-        <p>正在读取交接摘要…</p>
+        <p className="text-sm text-muted-foreground">正在读取交接摘要…</p>
       ) : (
         data && (
           <>
@@ -184,7 +229,7 @@ function HandoffPage() {
                   data.pending.map((item) => (
                     <div key={`${item.plan_id}-${item.local_date}`} className="rounded-lg border p-3">
                       <p>{item.title}</p>
-                      <p className="text-sm text-muted-foreground">
+                      <p className="text-sm text-muted-foreground tabular-nums">
                         {localTime(item.scheduled_at)} · {item.overdue ? '已逾期' : '待处理'}
                       </p>
                     </div>
@@ -210,7 +255,7 @@ function HandoffPage() {
                     >
                       <div className="min-w-0 space-y-1">
                         <p className="font-medium">{event.label}</p>
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-muted-foreground tabular-nums">
                           {localTime(event.at)} ·{' '}
                           {event.target.record.created_by
                             ? `记录人：${event.target.record.created_by}`
@@ -253,10 +298,10 @@ function HandoffPage() {
         {currentSelected ? (
           <div className="space-y-3">
             <p>{currentSelected.label}</p>
-            <p>{localTime(currentSelected.at)}</p>
+            <p className="tabular-nums">{localTime(currentSelected.at)}</p>
             <p>记录人：{currentSelected.target.record.created_by ?? '历史家庭记录'}</p>
-            <p>创建时间：{localTime(currentSelected.target.record.created_at)}</p>
-            <p>
+            <p className="tabular-nums">创建时间：{localTime(currentSelected.target.record.created_at)}</p>
+            <p className="tabular-nums">
               最近修改：{currentSelected.target.record.updated_by ?? '历史来源未知'} ·{' '}
               {localTime(currentSelected.target.record.updated_at)}
             </p>
@@ -266,6 +311,27 @@ function HandoffPage() {
           <p>记录已更新、移除或不在当前时间范围内，请刷新核对。</p>
         )}
       </EntityDrawer>
+
+      <Dialog
+        open={fallbackText !== null}
+        onOpenChange={(open) => {
+          if (!open) setFallbackText(null);
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>手动复制交接摘要</DialogTitle>
+            <DialogDescription>当前浏览器环境限制了自动写入剪贴板，请全选下方文字后复制发送。</DialogDescription>
+          </DialogHeader>
+          <textarea
+            readOnly
+            aria-label="交接摘要纯文本"
+            value={fallbackText ?? ''}
+            onFocus={(e) => e.currentTarget.select()}
+            className="min-h-56 w-full rounded-xl border border-border bg-muted/30 p-3 text-base text-foreground outline-none md:text-sm"
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

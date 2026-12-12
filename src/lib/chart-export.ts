@@ -54,18 +54,25 @@ function resolveCssVarExpression(
   return resolveCssVarExpression(replaced, rootStyle, probeCtx, depth + 1);
 }
 
-function resolveThemeColor(
-  cssVar: string,
-  rootStyle: CSSStyleDeclaration,
-  probeCtx: CanvasRenderingContext2D | null,
-  fallback: string,
-): string {
-  const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
-  const resolved = resolveCssVarExpression(raw, rootStyle, probeCtx);
-  return resolved || fallback;
+function createProbeContext(): CanvasRenderingContext2D | null {
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = 1;
+  probeCanvas.height = 1;
+  return probeCanvas.getContext('2d', { willReadFrequently: true });
 }
 
-function sanitizeExportFilename(raw: string): string {
+/** 创建 1x1 探测上下文并解析主题 CSS 变量为标准 rgba(...) 色值，供图表与卡片存图共用。 */
+export function createThemeColorResolver(): (cssVar: string, fallback: string) => string {
+  const probeCtx = createProbeContext();
+  const rootStyle = window.getComputedStyle(document.documentElement);
+  return (cssVar: string, fallback: string) => {
+    const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
+    const resolved = resolveCssVarExpression(raw, rootStyle, probeCtx);
+    return resolved || fallback;
+  };
+}
+
+export function sanitizeExportFilename(raw: string): string {
   return (
     raw
       .trim()
@@ -92,16 +99,17 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
   const svgWidth = Math.max(Math.round(rect.width), 320);
   const svgHeight = Math.max(Math.round(rect.height), 200);
 
-  const probeCanvas = document.createElement('canvas');
-  probeCanvas.width = 1;
-  probeCanvas.height = 1;
-  const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+  const probeCtx = createProbeContext();
   const rootStyle = window.getComputedStyle(document.documentElement);
+  const resolveThemeColor = (cssVar: string, fallback: string) => {
+    const raw = cssVar.startsWith('var(') ? cssVar : `var(${cssVar})`;
+    return resolveCssVarExpression(raw, rootStyle, probeCtx) || fallback;
+  };
 
-  const cardBg = resolveThemeColor('--card', rootStyle, probeCtx, '#ffffff');
-  const borderColor = resolveThemeColor('--border', rootStyle, probeCtx, '#e5e7eb');
-  const fgColor = resolveThemeColor('--foreground', rootStyle, probeCtx, '#1f2937');
-  const mutedFgColor = resolveThemeColor('--muted-foreground', rootStyle, probeCtx, '#6b7280');
+  const cardBg = resolveThemeColor('--card', '#ffffff');
+  const borderColor = resolveThemeColor('--border', '#e5e7eb');
+  const fgColor = resolveThemeColor('--foreground', '#1f2937');
+  const mutedFgColor = resolveThemeColor('--muted-foreground', '#6b7280');
   const fontFamily =
     window.getComputedStyle(document.body).fontFamily ||
     '"Geist Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
@@ -260,7 +268,7 @@ export async function exportChartContainerToPng(options: ExportChartImageOptions
       cursorY += legendLineHeight;
       let cursorX = padX;
       for (const item of row) {
-        const dotColor = resolveThemeColor(item.colorVar, rootStyle, probeCtx, fgColor);
+        const dotColor = resolveThemeColor(item.colorVar, fgColor);
         ctx.fillStyle = dotColor;
         ctx.beginPath();
         ctx.arc(cursorX + 4.5, cursorY - 4, 4, 0, Math.PI * 2);

@@ -3,7 +3,7 @@ import type { SleepSession } from '@/lib/live-sleep';
 import type { CareRecord, FeedingRecord, HealthRecord } from '@/lib/records';
 import type { ReminderOccurrence } from '@/lib/reminders';
 
-interface Handoff {
+export interface Handoff {
   records: {
     started_at: string;
     updated_at: string;
