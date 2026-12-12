@@ -92,6 +92,14 @@ func (s *Store) CreateForUser(ctx context.Context, userID int64, in UpsertInput,
 		if clean.DefaultClinicName != nil {
 			defaultClinic = *clean.DefaultClinicName
 		}
+		feedingWarnHours := 0
+		if clean.FeedingWarnHours != nil {
+			feedingWarnHours = *clean.FeedingWarnHours
+		}
+		diaperWarnHours := 0
+		if clean.DiaperWarnHours != nil {
+			diaperWarnHours = *clean.DiaperWarnHours
+		}
 		created = Profile{
 			UserID:            userID,
 			Nickname:          clean.Nickname,
@@ -100,6 +108,8 @@ func (s *Store) CreateForUser(ctx context.Context, userID int64, in UpsertInput,
 			BirthWeightKg:     clean.BirthWeightKg,
 			BirthHeightCm:     clean.BirthHeightCm,
 			DefaultClinicName: defaultClinic,
+			FeedingWarnHours:  feedingWarnHours,
+			DiaperWarnHours:   diaperWarnHours,
 			CreatedAt:         ts,
 			UpdatedAt:         ts,
 		}
@@ -143,10 +153,17 @@ func (s *Store) UpdateForUser(ctx context.Context, userID, babyID int64, in Upse
 		if clean.DefaultClinicName != nil {
 			updated.DefaultClinicName = *clean.DefaultClinicName
 		}
+		if clean.FeedingWarnHours != nil {
+			updated.FeedingWarnHours = *clean.FeedingWarnHours
+		}
+		if clean.DiaperWarnHours != nil {
+			updated.DiaperWarnHours = *clean.DiaperWarnHours
+		}
 		updated.UpdatedAt = timeutil.FormatUTC(now)
 
 		return tx.Model(&updated).Select(
-			"nickname", "birth_date", "gender", "birth_weight_kg", "birth_height_cm", "default_clinic_name", "updated_at",
+			"nickname", "birth_date", "gender", "birth_weight_kg", "birth_height_cm", "default_clinic_name",
+			"feeding_warn_hours", "diaper_warn_hours", "updated_at",
 		).Updates(&updated).Error
 	})
 	if txErr != nil {

@@ -11,6 +11,7 @@ import (
 
 func floatPtr(v float64) *float64 { return &v }
 func strPtr(v string) *string     { return &v }
+func intPtr(v int) *int           { return &v }
 
 func TestValidateAndNormalize(t *testing.T) {
 	shanghai, _ := timeutil.LoadLocation("Asia/Shanghai")
@@ -72,6 +73,17 @@ func TestValidateAndNormalize(t *testing.T) {
 			},
 			wantName:   "小宝",
 			wantClinic: strPtr(""),
+		},
+		{
+			name: "照护间隔温和预警阈值合法边界",
+			in: UpsertInput{
+				Nickname:         "小宝",
+				BirthDate:        "2026-01-01",
+				Gender:           "male",
+				FeedingWarnHours: intPtr(4),
+				DiaperWarnHours:  intPtr(24),
+			},
+			wantName: "小宝",
 		},
 	}
 
@@ -138,6 +150,24 @@ func TestValidateAndNormalize(t *testing.T) {
 				BirthDate:         "2026-07-15",
 				Gender:            "male",
 				DefaultClinicName: strPtr(strings.Repeat("医", MaxClinicNameLength+1)),
+			},
+		},
+		{
+			name: "喂养间隔提醒阈值负数",
+			in: UpsertInput{
+				Nickname:         "小宝",
+				BirthDate:        "2026-07-15",
+				Gender:           "male",
+				FeedingWarnHours: intPtr(-1),
+			},
+		},
+		{
+			name: "排尿间隔提醒阈值超24小时",
+			in: UpsertInput{
+				Nickname:        "小宝",
+				BirthDate:       "2026-07-15",
+				Gender:          "male",
+				DiaperWarnHours: intPtr(25),
 			},
 		},
 	}

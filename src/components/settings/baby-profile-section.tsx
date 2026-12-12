@@ -207,6 +207,7 @@ export function SettingsBabySection() {
                 genderStyle="chips"
                 nicknameLabel="宝宝昵称"
                 showDefaultClinic
+                showCareThresholds
                 onChange={(patch) => setDraft((prev) => ({ ...prev, ...patch }))}
                 onClearError={(field) => setFieldErrors((prev) => ({ ...prev, [field]: undefined }))}
               />

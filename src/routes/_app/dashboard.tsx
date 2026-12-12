@@ -146,7 +146,10 @@ function DashboardPage() {
     isSleeping,
   );
   const trendView = selectTrendView(trends, trendTab);
-  const kpiCards = buildDashboardKpiCards(summary, now, isSleeping);
+  const kpiCards = buildDashboardKpiCards(summary, now, isSleeping, {
+    feedingWarnHours: baby?.feeding_warn_hours,
+    diaperWarnHours: baby?.diaper_warn_hours,
+  });
   const vaccineAlert = selectDashboardVaccineAlert(vaccines);
   const postVaccineCue = findRecentCompletedVaccineForTempCue(vaccines);
   const oneTapPresets = buildDashboardOneTapPresets(defaultsQuery.data, defaultsReady);
@@ -262,7 +265,13 @@ function DashboardPage() {
               const Icon = card.icon;
               return (
                 <Link key={card.id} to={card.to} className="group block outline-none">
-                  <Card className="h-full gap-2.5 [--card-spacing:--spacing(3.5)] transition-all group-hover:border-primary/40 group-hover:shadow-xs group-focus-visible:ring-2 group-focus-visible:ring-ring sm:gap-3 sm:[--card-spacing:--spacing(5)]">
+                  <Card
+                    className={cn(
+                      'h-full gap-2.5 [--card-spacing:--spacing(3.5)] transition-all group-hover:border-primary/40 group-hover:shadow-xs group-focus-visible:ring-2 group-focus-visible:ring-ring sm:gap-3 sm:[--card-spacing:--spacing(5)]',
+                      card.alertTone === 'warning' && 'border-warning/45 bg-warning-soft/20',
+                      card.alertTone === 'destructive' && 'border-destructive/45 bg-destructive-soft/20',
+                    )}
+                  >
                     <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
                       <CardDescription className="truncate text-[13px] font-medium text-muted-foreground sm:text-sm">
                         {card.label}

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLayoutEffect, useRef } from 'react';
 import { invalidateBabyDomain } from '@/lib/baby-api';
 import { apiRequest } from '@/lib/http';
-import { parseOptionalStrictNumber } from '@/lib/number';
+import { parseOptionalStrictNumber, parseStrictInt } from '@/lib/number';
 import { babiesQueryKey, babyScopeQueryKey } from '@/lib/query-client';
 import { formatLocalDateKey, getBrowserTimeZone } from '@/lib/time';
 import { useAuthStore } from '@/stores/auth';
@@ -22,6 +22,8 @@ export interface BabyProfile {
   birth_weight_kg: number | null;
   birth_height_cm: number | null;
   default_clinic_name: string;
+  feeding_warn_hours: number;
+  diaper_warn_hours: number;
   created_at: string;
   updated_at: string;
 }
@@ -33,6 +35,8 @@ interface BabyUpsertInput {
   birth_weight_kg: number | null;
   birth_height_cm: number | null;
   default_clinic_name?: string;
+  feeding_warn_hours?: number;
+  diaper_warn_hours?: number;
 }
 
 interface BabiesListResponse {
@@ -53,6 +57,7 @@ export const BABY_PROFILE_BOUNDS = {
   birthHeightMin: 20,
   birthHeightMax: 100,
   clinicMaxLength: 80,
+  careWarnMaxHours: 24,
 } as const;
 
 export interface BabyProfileDraft {
@@ -62,6 +67,8 @@ export interface BabyProfileDraft {
   birthWeight: string;
   birthHeight: string;
   defaultClinicName?: string;
+  feedingWarnHours?: string;
+  diaperWarnHours?: string;
 }
 
 export interface BabyFormValidationErrors {
@@ -70,6 +77,8 @@ export interface BabyFormValidationErrors {
   birthWeight?: string;
   birthHeight?: string;
   defaultClinicName?: string;
+  feedingWarnHours?: string;
+  diaperWarnHours?: string;
 }
 
 /** 构造宝宝档案表单草稿：传入已有档案时按当前服务端快照回填，否则生成新建态初始草稿。 */
@@ -82,6 +91,8 @@ export function createBabyProfileDraft(source?: BabyProfile | null, todayStr?: s
       birthWeight: source.birth_weight_kg !== null ? String(source.birth_weight_kg) : '',
       birthHeight: source.birth_height_cm !== null ? String(source.birth_height_cm) : '',
       defaultClinicName: source.default_clinic_name ?? '',
+      feedingWarnHours: String(source.feeding_warn_hours ?? 0),
+      diaperWarnHours: String(source.diaper_warn_hours ?? 0),
     };
   }
   return {
@@ -102,7 +113,9 @@ export function isBabyProfileDraftDirty(draft: BabyProfileDraft, baby: BabyProfi
     draft.gender !== baseline.gender ||
     draft.birthWeight !== baseline.birthWeight ||
     draft.birthHeight !== baseline.birthHeight ||
-    (draft.defaultClinicName ?? '') !== (baseline.defaultClinicName ?? '')
+    (draft.defaultClinicName ?? '') !== (baseline.defaultClinicName ?? '') ||
+    (draft.feedingWarnHours ?? '0') !== (baseline.feedingWarnHours ?? '0') ||
+    (draft.diaperWarnHours ?? '0') !== (baseline.diaperWarnHours ?? '0')
   );
 }
 
@@ -152,7 +165,37 @@ export function validateBabyProfileForm(input: BabyProfileDraft & { readonly tod
     }
   }
 
-  if (errors.nickname || errors.birthDate || errors.birthWeight || errors.birthHeight || errors.defaultClinicName) {
+  let normalizedFeedingWarn: number | undefined;
+  if (input.feedingWarnHours !== undefined) {
+    const raw = input.feedingWarnHours.trim();
+    const parsed = raw === '' ? 0 : parseStrictInt(raw);
+    if (parsed === null || parsed < 0 || parsed > BABY_PROFILE_BOUNDS.careWarnMaxHours) {
+      errors.feedingWarnHours = `请输入 0 至 ${BABY_PROFILE_BOUNDS.careWarnMaxHours} 之间的整数小时（0 为关闭）`;
+    } else {
+      normalizedFeedingWarn = parsed;
+    }
+  }
+
+  let normalizedDiaperWarn: number | undefined;
+  if (input.diaperWarnHours !== undefined) {
+    const raw = input.diaperWarnHours.trim();
+    const parsed = raw === '' ? 0 : parseStrictInt(raw);
+    if (parsed === null || parsed < 0 || parsed > BABY_PROFILE_BOUNDS.careWarnMaxHours) {
+      errors.diaperWarnHours = `请输入 0 至 ${BABY_PROFILE_BOUNDS.careWarnMaxHours} 之间的整数小时（0 为关闭）`;
+    } else {
+      normalizedDiaperWarn = parsed;
+    }
+  }
+
+  if (
+    errors.nickname ||
+    errors.birthDate ||
+    errors.birthWeight ||
+    errors.birthHeight ||
+    errors.defaultClinicName ||
+    errors.feedingWarnHours ||
+    errors.diaperWarnHours
+  ) {
     return { payload: null, errors };
   }
 
@@ -164,6 +207,8 @@ export function validateBabyProfileForm(input: BabyProfileDraft & { readonly tod
       birth_weight_kg: weight === 'invalid' ? null : weight,
       birth_height_cm: height === 'invalid' ? null : height,
       ...(normalizedClinic !== undefined ? { default_clinic_name: normalizedClinic } : {}),
+      ...(normalizedFeedingWarn !== undefined ? { feeding_warn_hours: normalizedFeedingWarn } : {}),
+      ...(normalizedDiaperWarn !== undefined ? { diaper_warn_hours: normalizedDiaperWarn } : {}),
     },
     errors: {},
   };

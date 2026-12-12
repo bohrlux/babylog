@@ -19,6 +19,8 @@ const GENDER_CARD_OPTIONS: ReadonlyArray<{ value: BabyGender; label: string; hin
 ];
 
 const GENDER_CHIP_OPTIONS: ReadonlyArray<BabyGender> = ['male', 'female', 'unknown'];
+const FEEDING_WARN_PRESETS = [0, 3, 4, 5] as const;
+const DIAPER_WARN_PRESETS = [0, 4, 6, 8] as const;
 
 interface BabyProfileFormFieldsProps {
   readonly idPrefix: string;
@@ -37,6 +39,8 @@ interface BabyProfileFormFieldsProps {
   readonly onToggleOptional?: () => void;
   /** 仅设置页展示「常去接种门诊」输入。 */
   readonly showDefaultClinic?: boolean;
+  /** 仅设置页展示「照护间隔温和提醒阈值」配置。 */
+  readonly showCareThresholds?: boolean;
   readonly onChange: (patch: Partial<BabyProfileDraft>) => void;
   readonly onClearError: (field: keyof BabyFormValidationErrors) => void;
 }
@@ -60,6 +64,7 @@ export function BabyProfileFormFields({
   showOptional = true,
   onToggleOptional,
   showDefaultClinic = false,
+  showCareThresholds = false,
   onChange,
   onClearError,
 }: BabyProfileFormFieldsProps) {
@@ -242,6 +247,84 @@ export function BabyProfileFormFields({
           />
           <FieldError>{errors.defaultClinicName}</FieldError>
         </Field>
+      ) : null}
+
+      {showCareThresholds ? (
+        <>
+          <Field invalid={Boolean(errors.feedingWarnHours)}>
+            <FieldLabel htmlFor={`${idPrefix}-feeding-warn`}>喂养间隔温和提醒（小时，0 关闭）</FieldLabel>
+            <Input
+              id={`${idPrefix}-feeding-warn`}
+              type="number"
+              step="1"
+              min="0"
+              max={String(BABY_PROFILE_BOUNDS.careWarnMaxHours)}
+              inputMode="numeric"
+              disabled={disabled}
+              value={draft.feedingWarnHours ?? '0'}
+              className="tabular-nums"
+              aria-invalid={Boolean(errors.feedingWarnHours)}
+              onChange={(event) => {
+                onChange({ feedingWarnHours: event.target.value });
+                if (errors.feedingWarnHours) onClearError('feedingWarnHours');
+              }}
+            />
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {FEEDING_WARN_PRESETS.map((h) => (
+                <QuickChip
+                  key={h}
+                  variant="outline"
+                  active={(draft.feedingWarnHours ?? '0') === String(h)}
+                  disabled={disabled}
+                  onClick={() => {
+                    onChange({ feedingWarnHours: String(h) });
+                    if (errors.feedingWarnHours) onClearError('feedingWarnHours');
+                  }}
+                >
+                  {h === 0 ? '关闭' : `${h} 小时`}
+                </QuickChip>
+              ))}
+            </div>
+            <FieldError>{errors.feedingWarnHours}</FieldError>
+          </Field>
+
+          <Field invalid={Boolean(errors.diaperWarnHours)}>
+            <FieldLabel htmlFor={`${idPrefix}-diaper-warn`}>换尿布间隔温和提醒（小时，0 关闭）</FieldLabel>
+            <Input
+              id={`${idPrefix}-diaper-warn`}
+              type="number"
+              step="1"
+              min="0"
+              max={String(BABY_PROFILE_BOUNDS.careWarnMaxHours)}
+              inputMode="numeric"
+              disabled={disabled}
+              value={draft.diaperWarnHours ?? '0'}
+              className="tabular-nums"
+              aria-invalid={Boolean(errors.diaperWarnHours)}
+              onChange={(event) => {
+                onChange({ diaperWarnHours: event.target.value });
+                if (errors.diaperWarnHours) onClearError('diaperWarnHours');
+              }}
+            />
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {DIAPER_WARN_PRESETS.map((h) => (
+                <QuickChip
+                  key={h}
+                  variant="outline"
+                  active={(draft.diaperWarnHours ?? '0') === String(h)}
+                  disabled={disabled}
+                  onClick={() => {
+                    onChange({ diaperWarnHours: String(h) });
+                    if (errors.diaperWarnHours) onClearError('diaperWarnHours');
+                  }}
+                >
+                  {h === 0 ? '关闭' : `${h} 小时`}
+                </QuickChip>
+              ))}
+            </div>
+            <FieldError>{errors.diaperWarnHours}</FieldError>
+          </Field>
+        </>
       ) : null}
     </FieldGroup>
   );

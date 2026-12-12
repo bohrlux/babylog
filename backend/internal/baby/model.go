@@ -19,6 +19,7 @@ const (
 	MaxBirthWeightKg    = 15.0
 	MinBirthHeightCm    = 20.0
 	MaxBirthHeightCm    = 100.0
+	MaxCareWarnHours    = 24
 	maxBabiesPerUser    = 10
 )
 
@@ -46,6 +47,8 @@ type Profile struct {
 	BirthWeightKg     *float64 `gorm:"column:birth_weight_kg" json:"birth_weight_kg"`
 	BirthHeightCm     *float64 `gorm:"column:birth_height_cm" json:"birth_height_cm"`
 	DefaultClinicName string   `gorm:"column:default_clinic_name;not null;default:''" json:"default_clinic_name"`
+	FeedingWarnHours  int      `gorm:"column:feeding_warn_hours;not null;default:0" json:"feeding_warn_hours"`
+	DiaperWarnHours   int      `gorm:"column:diaper_warn_hours;not null;default:0" json:"diaper_warn_hours"`
 	CreatedAt         string   `gorm:"column:created_at;not null" json:"created_at"`
 	UpdatedAt         string   `gorm:"column:updated_at;not null" json:"updated_at"`
 }
@@ -56,7 +59,7 @@ func (Profile) TableName() string {
 }
 
 // UpsertInput 表示创建或更新宝宝档案的输入载荷。
-// DefaultClinicName 采用 *string 表达三态更新：nil 保留既有值、"" 显式清空、非空更新为裁剪后的门诊名称。
+// DefaultClinicName 采用 *string 表达三态更新；FeedingWarnHours 与 DiaperWarnHours 采用 *int，nil 保留既有值，0 表示关闭。
 type UpsertInput struct {
 	Nickname          string   `json:"nickname"`
 	BirthDate         string   `json:"birth_date"`
@@ -64,6 +67,8 @@ type UpsertInput struct {
 	BirthWeightKg     *float64 `json:"birth_weight_kg"`
 	BirthHeightCm     *float64 `json:"birth_height_cm"`
 	DefaultClinicName *string  `json:"default_clinic_name,omitempty"`
+	FeedingWarnHours  *int     `json:"feeding_warn_hours,omitempty"`
+	DiaperWarnHours   *int     `json:"diaper_warn_hours,omitempty"`
 }
 
 // validateClinicName 校验并标准化常去接种门诊名称（允许空串表示清空，最多 80 个字）。
@@ -139,6 +144,24 @@ func validateAndNormalize(in UpsertInput, now time.Time, loc *time.Location) (Up
 		clinicName = &normClinic
 	}
 
+	var feedingWarn *int
+	if in.FeedingWarnHours != nil {
+		v := *in.FeedingWarnHours
+		if v < 0 || v > MaxCareWarnHours {
+			return UpsertInput{}, &ValidationError{Message: "喂养间隔提醒阈值应在 0 至 24 小时之间"}
+		}
+		feedingWarn = &v
+	}
+
+	var diaperWarn *int
+	if in.DiaperWarnHours != nil {
+		v := *in.DiaperWarnHours
+		if v < 0 || v > MaxCareWarnHours {
+			return UpsertInput{}, &ValidationError{Message: "换尿布间隔提醒阈值应在 0 至 24 小时之间"}
+		}
+		diaperWarn = &v
+	}
+
 	return UpsertInput{
 		Nickname:          nickname,
 		BirthDate:         birthDate,
@@ -146,5 +169,7 @@ func validateAndNormalize(in UpsertInput, now time.Time, loc *time.Location) (Up
 		BirthWeightKg:     weight,
 		BirthHeightCm:     height,
 		DefaultClinicName: clinicName,
+		FeedingWarnHours:  feedingWarn,
+		DiaperWarnHours:   diaperWarn,
 	}, nil
 }

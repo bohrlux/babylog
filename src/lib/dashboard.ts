@@ -324,7 +324,18 @@ export function buildDashboardKpiCards(
   summary: DashboardSummary | undefined,
   now: Date,
   isSleeping = false,
+  thresholds?: {
+    readonly feedingWarnHours?: number;
+    readonly diaperWarnHours?: number;
+  },
 ): DashboardKpiCard[] {
+  const feedingThreshold = thresholds?.feedingWarnHours ?? 0;
+  const feedingOverdue =
+    feedingThreshold > 0 &&
+    Boolean(summary?.feeding.last_feeding_at) &&
+    isWithinHours(summary?.feeding.last_feeding_at ?? null, now, HEALTH_RECENT_TEMP_WINDOW_MS) &&
+    !isWithinHours(summary?.feeding.last_feeding_at ?? null, now, feedingThreshold * 60 * 60 * 1000);
+
   const feedingValue = summary
     ? summary.feeding.total_ml > 0
       ? `${summary.feeding.total_ml} ml`
@@ -333,11 +344,12 @@ export function buildDashboardKpiCards(
         : '0 ml'
     : '—';
 
-  const feedingSub = summary
+  const feedingBaseSub = summary
     ? summary.feeding.last_feeding_at
       ? `距上次 ${formatTimeSince(summary.feeding.last_feeding_at, now)} · 今日 ${summary.feeding.total_count} 次`
       : '今日还没有记录'
     : '今日喂养汇总';
+  const feedingSub = feedingOverdue ? `${feedingBaseSub} · 已超 ${feedingThreshold}h 提醒` : feedingBaseSub;
 
   const sleepValue = summary ? formatDurationMin(summary.sleep.total_min) : '—';
   const sleepBaseSub = summary
@@ -349,12 +361,20 @@ export function buildDashboardKpiCards(
       ? `已清醒 ${formatDurationMin(Math.max(0, Math.floor((now.getTime() - parseISO(summary.sleep.last_sleep_ended_at).getTime()) / 60_000)))} · ${sleepBaseSub}`
       : sleepBaseSub;
 
+  const diaperThreshold = thresholds?.diaperWarnHours ?? 0;
+  const diaperOverdue =
+    diaperThreshold > 0 &&
+    Boolean(summary?.care.last_diaper_at) &&
+    isWithinHours(summary?.care.last_diaper_at ?? null, now, HEALTH_RECENT_TEMP_WINDOW_MS) &&
+    !isWithinHours(summary?.care.last_diaper_at ?? null, now, diaperThreshold * 60 * 60 * 1000);
+
   const careValue = summary ? `${summary.care.total_count} 次` : '—';
-  const careSub = summary
+  const careBaseSub = summary
     ? summary.care.last_diaper_at
       ? `嘘嘘 ${summary.care.pee_count} · 便便 ${summary.care.poop_count} · 上次 ${formatTimeSince(summary.care.last_diaper_at, now)}`
       : `嘘嘘 ${summary.care.pee_count} · 便便 ${summary.care.poop_count}`
     : '今日护理汇总';
+  const careSub = diaperOverdue ? `${careBaseSub} · 已超 ${diaperThreshold}h 提醒` : careBaseSub;
 
   const latestTemp = summary?.health.latest_temp_c ?? null;
   const latestTempAt = summary?.health.latest_temp_at ?? null;
@@ -397,7 +417,7 @@ export function buildDashboardKpiCards(
       iconClass: feedingMeta.softClass,
       icon: feedingMeta.icon,
       to: feedingMeta.url,
-      alertTone: null,
+      alertTone: feedingOverdue ? 'warning' : null,
     },
     {
       id: sleepMeta.id,
@@ -417,7 +437,7 @@ export function buildDashboardKpiCards(
       iconClass: careMeta.softClass,
       icon: careMeta.icon,
       to: careMeta.url,
-      alertTone: null,
+      alertTone: diaperOverdue ? 'warning' : null,
     },
     {
       id: healthMeta.id,

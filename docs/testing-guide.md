@@ -61,6 +61,7 @@
 | 宝宝档案 | `baby_profile_test.go` / `TestBabyProfileTimezoneTodayBirthDateBoundary` | 边界/变体 | 同一 UTC 时刻按 UTC 与 Asia/Shanghai 校验本地当天出生日及省略出生体格建档 |
 | 宝宝档案 | `baby_profile_test.go` / `TestBabyProfileDefaultClinicTriStateUpdate` | 边界/变体 | `default_clinic_name` 裁剪设置、省略保留、超 80 字拒绝与空串清空 |
 | 宝宝档案 | `baby_profile_test.go` / `TestBabyProfileHardDeleteCascadeAndCrossUserGuards` | 边界/变体 | 硬删除级联清空 5 张子表与删至最后宝宝归空、双向跨账号读写删 404 及管理员不可改删他人宝宝 |
+| 宝宝档案 | `baby_profile_test.go` / `TestBabyProfileCareRhythmThresholds` | 边界/变体 | 按宝宝配置喂养与排尿温和预警阈值（0..24）：建档持久化、省略保留、修改归零及越界 400 |
 | 宝宝档案 | `baby_profile_test.go` / `TestBabyProfileAuthOnboardingValidationAndLimitGuards` | 失败/拒绝 | 未认证 401、待改密 403、未知宝宝 404、非法入参/编号/时区 400 零脏写与单用户 10 宝宝上限第 11 个拒绝 |
 | 日常记录 | `daily_records_test.go` / `TestFeedingCRUDSubtypeClearingAndNotFound` | 正常主流程 | 四类喂养形态创建、跨子类型切换清零可空列与删除 404 |
 | 日常记录 | `daily_records_test.go` / `TestSleepCRUDDurationRecalcAndCrossMidnightList` | 正常主流程 | 睡眠创建算时长、更新重算、删除 404 及跨夜列表交集与双日小计切分 |

@@ -99,6 +99,13 @@ The web application SHALL provide a dedicated Batch Backfill drawer accessible f
 - **WHEN** an authenticated User clicks `保存并继续` in the Batch Backfill drawer after submitting a time point
 - **THEN** the drawer stays open, preserves the submitted date, clears the time input while offering valid relative jump chips (`-3h`, `-2h`, `+2h`, `+3h`) derived from the last submitted time, resets the five item inputs and note, displays a non-blocking warning if a previously submitted session timestamp is chosen again, and records the batch in a collapsible session log supporting one-tap undo via existing delete endpoints
 
+### Requirement: Gentle overdue KPI threshold cue on web dashboard
+The web dashboard SHALL evaluate configured `feeding_warn_hours` and `diaper_warn_hours` (1–24h) against `last_feeding_at` and `last_diaper_at`, softly applying warning styling and a gentle reminder subtext on the `今日喂养` and `今日护理` KPI cards when elapsed time reaches the threshold within 48 hours, and allowing managers/owners to configure thresholds in `/settings`.
+
+#### Scenario: Highlight feeding or diaper KPI card gently when threshold is exceeded
+- **WHEN** a Baby Profile configures `feeding_warn_hours: 4` or `diaper_warn_hours: 6` and the elapsed time since the latest feeding or diaper is between that threshold and 48 hours
+- **THEN** `/dashboard` applies gentle warning styling and an overdue subtext hint on the corresponding KPI card without intrusive alerts or alarms
+
 ### Requirement: Multi-dimension trend breakdown and period insights
 The system SHALL enrich `GET /api/babies/:babyId/dashboard/trends?days=<1..90>&tz=<IANA>` with per-day feeding breakdowns (`formula_ml`, `formula_count`, `bottle_breast_ml`, `bottle_breast_count`, `solid_count`, `feeding_count`), sleep splits (`nap_hours`, `night_hours`, `nap_count`), care counts (`pee_count`, `poop_count`, `bath_count`), health observations (`max_temp_c`, `medicine_count`), and a `period_summary` scoped strictly to `:babyId`.
 

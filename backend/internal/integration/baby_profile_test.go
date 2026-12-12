@@ -323,6 +323,82 @@ func TestBabyProfileHardDeleteCascadeAndCrossUserGuards(t *testing.T) {
 }
 
 /*
+ * Spec: baby-profile / Per-baby care rhythm warning thresholds / Persist, preserve, reset, and validate feeding and diaper thresholds
+ * 测试场景：验证逐宝宝喂养与换尿布温和预警阈值（0..24）的建档持久化、更新省略保留、显式修改、归零关闭及越界 400 拒绝。
+ * 业务背景：不同月龄宝宝的喂奶与换尿布节律差异很大，家长需在宝宝档案中独立开关阈值，且旧版客户端省略新字段时不得意外覆盖既有配置。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：建档时传入喂养阈值 4 小时、排尿阈值省略（默认 0）
+ * - 前置业务记录：无
+ * 测试目标：
+ * 1. 验证建档后返回的档案包含 feeding_warn_hours=4 与 diaper_warn_hours=0，更新时省略这两个字段均保留原值不变。
+ * 2. 验证更新传入 diaper_warn_hours=6 与 feeding_warn_hours=0 后持久化与数据库状态准确，提交 -1 或 25 返回 400 且未修改原阈值。
+ */
+func TestBabyProfileCareRhythmThresholds(t *testing.T) {
+	t.Parallel()
+
+	app := NewTestApp(t)
+	client := app.Client()
+
+	// 1. 建档传入 feeding_warn_hours=4，之后更新省略这两个字段验证保留原值。
+	created := DecodeStatus[struct {
+		Baby baby.Profile `json:"baby"`
+	}](t, client.Post(t, "/api/babies?tz=Asia/Shanghai", baby.UpsertInput{
+		Nickname:         "小汤圆",
+		BirthDate:        "2026-07-15",
+		Gender:           "female",
+		FeedingWarnHours: ptr(4),
+	}), http.StatusCreated).Baby
+	if created.FeedingWarnHours != 4 || created.DiaperWarnHours != 0 {
+		t.Fatalf("建档阈值持久化异常：%+v", created)
+	}
+
+	preserved := DecodeOK[struct {
+		Baby baby.Profile `json:"baby"`
+	}](t, client.Put(t, fmt.Sprintf("/api/babies/%d?tz=Asia/Shanghai", created.ID), baby.UpsertInput{
+		Nickname:  "小汤圆",
+		BirthDate: "2026-07-15",
+		Gender:    "female",
+	})).Baby
+	if preserved.FeedingWarnHours != 4 || preserved.DiaperWarnHours != 0 {
+		t.Fatalf("省略阈值字段更新时未保留既有配置：%+v", preserved)
+	}
+
+	// 2. 更新开启排尿阈值 6h 并显式归零关闭喂养阈值，同时校验 -1 与 25 返回 400 零脏写。
+	updated := DecodeOK[struct {
+		Baby baby.Profile `json:"baby"`
+	}](t, client.Put(t, fmt.Sprintf("/api/babies/%d?tz=Asia/Shanghai", created.ID), baby.UpsertInput{
+		Nickname:         "小汤圆",
+		BirthDate:        "2026-07-15",
+		Gender:           "female",
+		FeedingWarnHours: ptr(0),
+		DiaperWarnHours:  ptr(6),
+	})).Baby
+	if updated.FeedingWarnHours != 0 || updated.DiaperWarnHours != 6 {
+		t.Fatalf("阈值修改与归零关闭未生效：%+v", updated)
+	}
+
+	client.Put(t, fmt.Sprintf("/api/babies/%d?tz=Asia/Shanghai", created.ID), baby.UpsertInput{
+		Nickname:         "小汤圆",
+		BirthDate:        "2026-07-15",
+		Gender:           "female",
+		FeedingWarnHours: ptr(-1),
+	}).RequireError(t, http.StatusBadRequest, "")
+	client.Put(t, fmt.Sprintf("/api/babies/%d?tz=Asia/Shanghai", created.ID), baby.UpsertInput{
+		Nickname:        "小汤圆",
+		BirthDate:       "2026-07-15",
+		Gender:          "female",
+		DiaperWarnHours: ptr(25),
+	}).RequireError(t, http.StatusBadRequest, "")
+
+	row := FirstRow[baby.Profile](t, app, "id = ?", created.ID)
+	if row.FeedingWarnHours != 0 || row.DiaperWarnHours != 6 {
+		t.Fatalf("越界请求不应修改既有数据库阈值：%+v", row)
+	}
+}
+
+/*
  * Spec: baby-profile / Authenticated access to baby profile endpoints / Reject unauthenticated baby profile request
  * Spec: baby-profile / Multi-baby profile creation / Enforce maximum of 10 baby profiles per user; Reject invalid baby profile input
  * Spec: baby-profile / Baby profile update / Reject update before onboarding
