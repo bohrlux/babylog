@@ -1,6 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { AlertCircle, RotateCw, Ruler, Sparkles } from 'lucide-react';
+import { CheckupsSection } from '@/components/growth/checkups-section';
 import { GrowthTrendCard } from '@/components/growth/growth-trend-card';
+import { MilestonesSection } from '@/components/growth/milestones-section';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -157,6 +159,12 @@ function GrowthPage() {
         }}
         onOpenCreate={() => openCreate('growth')}
       />
+
+      {/* 成长里程碑与儿保体检档案 */}
+      <div className="grid grid-cols-1 gap-4 @4xl/main:grid-cols-2">
+        <MilestonesSection />
+        <CheckupsSection />
+      </div>
 
       {/* 历史记录列表（复用 RecordListPage 平铺模式，默认全部时间并隐藏“再记一笔”） */}
       <RecordListPage
