@@ -1,8 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { useEffect, useState } from 'react';
 import { LiveSleepCard } from '@/components/live-sleep-card';
 import { RecordListPage, type RecordRowDescriptor } from '@/components/record-list-page';
+import { WakeWindowBanner } from '@/components/wake-window-banner';
 import { useActiveBaby } from '@/lib/baby';
 import { RECORD_CATEGORY_META, SLEEP_SUBTYPE_LABELS, SLEEP_SUBTYPE_OPTIONS } from '@/lib/categories';
+import { computeWakeWindowStatus, useDashboardSummaryQuery } from '@/lib/dashboard';
+import { useLiveSleepQuery } from '@/lib/live-sleep';
 import type { SleepDailySummary, SleepRecord } from '@/lib/records';
 import {
   formatDurationMin,
@@ -40,9 +44,31 @@ function describeSleep(rec: SleepRecord): RecordRowDescriptor {
 
 function SleepPage() {
   const { activeBaby } = useActiveBaby();
+  const summaryQuery = useDashboardSummaryQuery();
+  const liveSleepQuery = useLiveSleepQuery();
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const refresh = () => setNow(new Date());
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
+
+  const wakeWindowStatus = computeWakeWindowStatus(
+    summaryQuery.data?.sleep.last_sleep_ended_at,
+    activeBaby?.birth_date,
+    now,
+    Boolean(liveSleepQuery.data?.session),
+  );
+
   return (
     <>
       <LiveSleepCard babyId={activeBaby?.id ?? null} canWrite={!!activeBaby && activeBaby.access_role !== 'viewer'} />
+      <WakeWindowBanner status={wakeWindowStatus} />
       <RecordListPage
         category="sleep"
         title={META.pageTitle}

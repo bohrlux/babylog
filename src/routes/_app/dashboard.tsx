@@ -20,12 +20,14 @@ import { type ChartConfig, ChartContainer, ChartTooltip } from '@/components/ui/
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { WakeWindowBanner } from '@/components/wake-window-banner';
 import { useOneTapRecord } from '@/hooks/use-one-tap-record';
 import { useActiveBaby } from '@/lib/baby';
 import { RECORD_CATEGORY_META } from '@/lib/categories';
 import {
   buildDashboardKpiCards,
   buildDashboardOneTapPresets,
+  computeWakeWindowStatus,
   type DashboardTrends,
   type DashboardTrendTab,
   findRecentCompletedVaccineForTempCue,
@@ -34,6 +36,7 @@ import {
   useDashboardSummaryQuery,
   useDashboardTrendsQuery,
 } from '@/lib/dashboard';
+import { useLiveSleepQuery } from '@/lib/live-sleep';
 import { useSmartDefaultsQuery } from '@/lib/records';
 import { useRemindersQuery } from '@/lib/reminders';
 import { formatDurationMin } from '@/lib/time';
@@ -122,6 +125,7 @@ function DashboardPage() {
   const summaryQuery = useDashboardSummaryQuery();
   const trendsQuery = useDashboardTrendsQuery(trendDays);
   const defaultsQuery = useSmartDefaultsQuery();
+  const liveSleepQuery = useLiveSleepQuery();
   const remindersQuery = useRemindersQuery();
   const dueReminders = remindersQuery.data?.pending.filter((item) => item.today || item.overdue) ?? [];
   // 与 60 秒轮询解耦：设置 5 分钟缓存，首次访问自动触发国家免疫规划懒初始化，疫苗变更后由 mutation 精确失效。
@@ -134,8 +138,15 @@ function DashboardPage() {
   const defaultsReady = !defaultsQuery.isLoading;
 
   const todayLabel = format(now, 'M月d日 · EEEE', { locale: zhCN });
+  const isSleeping = Boolean(liveSleepQuery.data?.session);
+  const wakeWindowStatus = computeWakeWindowStatus(
+    summary?.sleep.last_sleep_ended_at,
+    baby?.birth_date,
+    now,
+    isSleeping,
+  );
   const trendView = selectTrendView(trends, trendTab);
-  const kpiCards = buildDashboardKpiCards(summary, now);
+  const kpiCards = buildDashboardKpiCards(summary, now, isSleeping);
   const vaccineAlert = selectDashboardVaccineAlert(vaccines);
   const postVaccineCue = findRecentCompletedVaccineForTempCue(vaccines);
   const oneTapPresets = buildDashboardOneTapPresets(defaultsQuery.data, defaultsReady);
@@ -144,6 +155,7 @@ function DashboardPage() {
     <div className="flex flex-col gap-5 md:gap-6">
       {/* 绘本风时光问候与宝宝名片 Hero */}
       <DashboardHero now={now} todayLabel={todayLabel} baby={baby} />
+      <WakeWindowBanner status={wakeWindowStatus} compact />
       <Button variant="outline" render={<Link to="/handoff" />} nativeButton={false}>
         查看照护交接摘要
       </Button>

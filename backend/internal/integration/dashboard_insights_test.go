@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -344,6 +345,7 @@ func TestDashboardGrowthPartialResolutionAndColdStart(t *testing.T) {
 	coldSumResp.RequireStatus(t, http.StatusOK)
 	coldSum := DecodeOK[dashboard.SummaryResponse](t, coldSumResp)
 	if coldSum.Feeding.TotalML != 0 || coldSum.Feeding.LastFeedingAt != nil ||
+		coldSum.Sleep.LastSleepEndedAt != nil ||
 		coldSum.Growth.LatestWeightKg != nil || coldSum.Growth.LatestHeightCm != nil ||
 		coldSum.Growth.LatestHeadCm != nil || coldSum.Growth.WeightIsBirth || coldSum.Growth.HeightIsBirth {
 		t.Fatalf("无出生体格冷启动摘要应全零/全空：%+v", coldSum)
@@ -410,6 +412,72 @@ func TestDashboardGrowthPartialResolutionAndColdStart(t *testing.T) {
 		afterGrowth.LatestHeadCm == nil || *afterGrowth.LatestHeadCm != 41.5 || afterGrowth.HeadRecordedAt == nil ||
 		afterGrowth.TeethCount != 2 || afterGrowth.LatestToothNote == nil || *afterGrowth.LatestToothNote != "下中切牙（第 2 颗）" {
 		t.Fatalf("跨记录独立体格与出牙解析结果异常：%+v", afterGrowth)
+	}
+}
+
+/*
+ * Spec: dashboard-insights / Last sleep end timestamp in dashboard summary / Return latest completed sleep ended_at across time windows
+ * 测试场景：验证看板 summary 跨时间窗口解析最近已完成睡眠结束时间（last_sleep_ended_at）、编辑删除回退与多宝宝隔离。
+ * 业务背景：已清醒时长（Wake Window）需要依赖全历史最近一次睡醒时刻，且必须随原睡眠记录的修正或删除实时回退并严格按宝宝隔离。
+ * 前置数据：
+ * - 时钟与时区：2026-11-23 10:00+08:00（Asia/Shanghai）
+ * - 管理员与会话：已初始化并登录管理员
+ * - 宝宝档案：宝宝 A 与同账号兄弟宝宝 B
+ * - 前置业务记录：初始均无睡眠记录；步骤 2–3 分别写入兄弟宝宝与主宝宝跨日睡眠记录
+ * 测试目标：
+ * 1. 验证无睡眠记录时 sleep.last_sleep_ended_at 为 null，且兄弟宝宝写入睡眠不影响主宝宝。
+ * 2. 验证主宝宝跨日写入多条睡眠后返回最新一条 ended_at（即便发生在昨日）。
+ * 3. 验证修改最新睡眠 ended_at 与删除最新睡眠后，last_sleep_ended_at 准确回退至次新睡眠或重置为 null。
+ */
+func TestDashboardSummaryLastSleepEndedAt(t *testing.T) {
+	t.Parallel()
+
+	app := NewTestApp(t)
+	s := app.Scenario()
+	client := app.Client()
+	babyB := s.EnsureBaby(BabyParams{Nickname: "兄弟宝宝", BirthDate: "2026-08-01", Gender: "male"})
+	babyA := s.EnsureBaby()
+	sumA := babyPath(babyA.ID, "/dashboard/summary?tz=Asia/Shanghai")
+
+	// 1. 初始返回 null；兄弟宝宝写入睡眠记录后主宝宝仍为 null。
+	s.ForBaby(babyB.ID).AddSleep(records.SleepSubtypeNap, "2026-11-23T01:00:00Z", "2026-11-23T01:45:00Z")
+	initResp := DecodeOK[dashboard.SummaryResponse](t, client.Get(t, sumA))
+	if initResp.Sleep.LastSleepEndedAt != nil {
+		t.Fatalf("主宝宝无睡眠时 last_sleep_ended_at 应为 nil，实际 %q", *initResp.Sleep.LastSleepEndedAt)
+	}
+
+	// 2. 主宝宝先记昨日夜觉，再记更早时间点的小睡，last_sleep_ended_at 应命中 ended_at 最晚的昨日记录。
+	older := s.AddSleep(records.SleepSubtypeNap, "2026-11-21T05:00:00Z", "2026-11-21T06:00:00Z")
+	newer := s.AddSleep(records.SleepSubtypeNight, "2026-11-22T12:00:00Z", "2026-11-22T15:30:00Z")
+	midResp := DecodeOK[dashboard.SummaryResponse](t, client.Get(t, sumA))
+	if midResp.Sleep.LastSleepEndedAt == nil || *midResp.Sleep.LastSleepEndedAt != newer.EndedAt {
+		t.Fatalf("预期返回最新睡眠 ended_at=%q，实际 %v", newer.EndedAt, midResp.Sleep.LastSleepEndedAt)
+	}
+
+	// 3. 修改最新睡眠结束时间并回读，再删除两条记录验证依次回退到次新与 null。
+	updatedEnd := "2026-11-23T01:20:00Z"
+	putResp := client.Put(t, babyPath(babyA.ID, fmt.Sprintf("/records/sleep/%d", newer.ID)), map[string]any{
+		"subtype":    records.SleepSubtypeNight,
+		"started_at": "2026-11-22T12:00:00Z",
+		"ended_at":   updatedEnd,
+		"note":       "调整醒来时间",
+	})
+	putResp.RequireStatus(t, http.StatusOK)
+	afterPut := DecodeOK[dashboard.SummaryResponse](t, client.Get(t, sumA))
+	if afterPut.Sleep.LastSleepEndedAt == nil || *afterPut.Sleep.LastSleepEndedAt != updatedEnd {
+		t.Fatalf("修改最新睡眠后预期 last_sleep_ended_at=%q，实际 %v", updatedEnd, afterPut.Sleep.LastSleepEndedAt)
+	}
+
+	client.Delete(t, babyPath(babyA.ID, fmt.Sprintf("/records/sleep/%d", newer.ID))).RequireStatus(t, http.StatusOK)
+	afterDelNewer := DecodeOK[dashboard.SummaryResponse](t, client.Get(t, sumA))
+	if afterDelNewer.Sleep.LastSleepEndedAt == nil || *afterDelNewer.Sleep.LastSleepEndedAt != older.EndedAt {
+		t.Fatalf("删除最新睡眠后预期回退至次新 %q，实际 %v", older.EndedAt, afterDelNewer.Sleep.LastSleepEndedAt)
+	}
+
+	client.Delete(t, babyPath(babyA.ID, fmt.Sprintf("/records/sleep/%d", older.ID))).RequireStatus(t, http.StatusOK)
+	afterDelAll := DecodeOK[dashboard.SummaryResponse](t, client.Get(t, sumA))
+	if afterDelAll.Sleep.LastSleepEndedAt != nil {
+		t.Fatalf("删除全部睡眠后预期 last_sleep_ended_at=nil，实际 %q", *afterDelAll.Sleep.LastSleepEndedAt)
 	}
 }
 

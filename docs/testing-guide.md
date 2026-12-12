@@ -85,6 +85,7 @@
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardSevenDayTrendsAndCareRhythm` | 正常主流程 | 7 日连续趋势空日零填充、跨夜双日切分、瓶喂与亲喂分列、5 时段全覆盖、窗口起点与 `days=1/14/90` 边界校验 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardMultiDimensionTrendsAndPeriodSummary` | 正常主流程 | 30 日多维趋势拆解（喂养/睡眠昼夜/排泄/体温用药）与周期洞察摘要（侧别均衡、辅食接受度、睡眠连续性、便便关注与空窗冷启动） |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardGrowthPartialResolutionAndColdStart` | 边界/变体 | 无记录冷启动全零校验、出生体格兜底与体重/身高/头围跨记录独立解析及出牙统计 |
+| 首页看板 | `dashboard_insights_test.go` / `TestDashboardSummaryLastSleepEndedAt` | 边界/变体 | 跨时间窗口解析最近睡醒时间、修正/删除回退与多宝宝隔离 |
 | 首页看板 | `dashboard_insights_test.go` / `TestDashboardAuthOnboardingAndTimezoneGuards` | 失败/拒绝 | `summary`/`trends` 未认证 401、待改密 403、未知/跨账号 `:babyId` 404 与非法时区 400 |
 | 数据导出 | `data_export_test.go` / `TestDataExportMultiSheetXLSXAndSanitization` | 正常主流程 | 自定义/默认/366 天多 Sheet `.xlsx` 导出、空记录与头注入清洗、跨夜睡眠汇总、多宝宝隔离与公式前缀中和 |
 | 数据导出 | `data_export_test.go` / `TestDataExportAuthScopeAndQueryParamGuards` | 失败/拒绝 | 导出接口未认证 401、待强制改密 403、未知/跨用户 `:babyId` 404 与非法时区/日期/跨度/分类参数 400 |

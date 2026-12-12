@@ -900,6 +900,19 @@ func (s *Store) ReadLatestHighlights(ctx context.Context, babyID int64) (*Latest
 		hl.LastFeedingAt = &ts
 	}
 
+	var latestSleep SleepRecord
+	if err := s.db.WithContext(ctx).
+		Where("baby_id = ?", babyID).
+		Order("ended_at DESC, id DESC").
+		Limit(1).
+		Find(&latestSleep).Error; err != nil {
+		return nil, err
+	}
+	if latestSleep.ID > 0 {
+		ts := latestSleep.EndedAt
+		hl.LastSleepEndedAt = &ts
+	}
+
 	var latestTemp HealthRecord
 	if err := s.db.WithContext(ctx).
 		Where("baby_id = ? AND subtype = ?", babyID, HealthSubtypeTemperature).

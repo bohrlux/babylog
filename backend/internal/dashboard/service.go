@@ -59,9 +59,11 @@ type FeedingSummary struct {
 	LastFeedingAt *string `json:"last_feeding_at"`
 }
 
-// SleepSummary 汇总今日睡眠 KPI（跨夜睡眠已按本地自然日切分）。
-// 使用 Go 类型别名（`=`）直接等价复用 [records.SleepDailySummary]，零拷贝且无需显式类型转换。
-type SleepSummary = records.SleepDailySummary
+// SleepSummary 汇总今日睡眠 KPI（跨夜睡眠已按本地自然日切分）与最近一次醒来时间戳。
+type SleepSummary struct {
+	records.SleepDailySummary
+	LastSleepEndedAt *string `json:"last_sleep_ended_at"`
+}
 
 // HealthSummary 汇总健康观察所需的最近体温与今日用药信息。
 type HealthSummary struct {
@@ -286,7 +288,10 @@ func (s *Service) GetSummary(ctx context.Context, babyID int64, loc *time.Locati
 			FeedingDailySummary: todaySum.Feeding,
 			LastFeedingAt:       highlights.LastFeedingAt,
 		},
-		Sleep: todaySum.Sleep,
+		Sleep: SleepSummary{
+			SleepDailySummary: todaySum.Sleep,
+			LastSleepEndedAt:  highlights.LastSleepEndedAt,
+		},
 		Health: HealthSummary{
 			LatestTempC:        highlights.LatestTempC,
 			LatestTempAt:       highlights.LatestTempAt,

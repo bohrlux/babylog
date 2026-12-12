@@ -418,11 +418,12 @@ type GrowthHighlights struct {
 	LatestToothAt    *string  `json:"latest_tooth_at"`
 }
 
-// LatestHighlights 汇总跨时间窗口的最近照护标记（上次喂养、上次换尿布、最近一次体温及生长发育最新值）。
+// LatestHighlights 汇总跨时间窗口的最近照护标记（上次喂养、上次醒来、上次换尿布、最近一次体温及生长发育最新值）。
 type LatestHighlights struct {
-	LastFeedingAt *string
-	LastDiaperAt  *string
-	LatestTempC   *float64
-	LatestTempAt  *string
-	Growth        GrowthHighlights
+	LastFeedingAt    *string
+	LastSleepEndedAt *string
+	LastDiaperAt     *string
+	LatestTempC      *float64
+	LatestTempAt     *string
+	Growth           GrowthHighlights
 }

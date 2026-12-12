@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, parseISO } from 'date-fns';
+import { differenceInCalendarDays, differenceInMonths, parseISO } from 'date-fns';
 import { Baby, Bath, Droplets, type LucideIcon, Milk } from 'lucide-react';
 import { babyApiRequest, dashboardSummaryQueryOptions, useBabyQuery } from '@/lib/baby-api';
 import { RECORD_CATEGORY_META, type RecordCategoryMeta } from '@/lib/categories';
@@ -29,7 +29,9 @@ interface DashboardSummary {
   feeding: FeedingDailySummary & {
     last_feeding_at: string | null;
   };
-  sleep: SleepDailySummary;
+  sleep: SleepDailySummary & {
+    last_sleep_ended_at: string | null;
+  };
   health: {
     latest_temp_c: number | null;
     latest_temp_at: string | null;
@@ -146,6 +148,136 @@ interface DashboardVaccineCardFocus {
 
 const HEALTH_RECENT_TEMP_WINDOW_MS = 48 * 60 * 60 * 1000;
 const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
+const STALE_WAKE_THRESHOLD_MIN = 24 * 60;
+
+interface WakeWindowStatus {
+  readonly state: 'sleeping' | 'empty' | 'fresh' | 'window' | 'overdue' | 'stale';
+  readonly awakeMin: number;
+  readonly awakeLabel: string;
+  readonly wakeUpAtLabel: string;
+  readonly referenceLabel: string;
+  readonly statusLabel: string;
+  readonly hint: string;
+}
+
+interface WakeWindowBand {
+  readonly minMin: number;
+  readonly maxMin: number;
+  readonly label: string;
+}
+
+function resolveWakeWindowBand(birthDate: string | undefined, now: Date): WakeWindowBand {
+  const birth = birthDate ? parseISO(`${birthDate}T00:00:00`) : null;
+  if (!birth || Number.isNaN(birth.getTime())) {
+    return { minMin: 90, maxMin: 180, label: '1.5–3 小时' };
+  }
+  const days = Math.max(0, differenceInCalendarDays(now, birth));
+  const months = Math.max(0, differenceInMonths(now, birth));
+  if (days < 30) return { minMin: 45, maxMin: 60, label: '45–60 分钟' };
+  if (months < 2) return { minMin: 60, maxMin: 90, label: '60–90 分钟' };
+  if (months < 4) return { minMin: 75, maxMin: 120, label: '75–120 分钟' };
+  if (months < 6) return { minMin: 90, maxMin: 150, label: '1.5–2.5 小时' };
+  if (months < 9) return { minMin: 120, maxMin: 180, label: '2–3 小时' };
+  if (months < 12) return { minMin: 150, maxMin: 240, label: '2.5–4 小时' };
+  if (months < 18) return { minMin: 210, maxMin: 300, label: '3.5–5 小时' };
+  return { minMin: 270, maxMin: 360, label: '4.5–6 小时' };
+}
+
+/**
+ * 纯函数计算宝宝当前「已清醒时长」与按月龄的温和参考清醒间隔。
+ * 小幅未来时钟偏移钳位为 0；超过 24 小时无睡眠记录转入中性提醒，避免长期未补录造成误告警。
+ */
+export function computeWakeWindowStatus(
+  lastSleepEndedAt: string | null | undefined,
+  birthDate: string | undefined,
+  now: Date,
+  isSleeping = false,
+): WakeWindowStatus {
+  const band = resolveWakeWindowBand(birthDate, now);
+  if (isSleeping) {
+    return {
+      state: 'sleeping',
+      awakeMin: 0,
+      awakeLabel: '正在睡眠',
+      wakeUpAtLabel: '',
+      referenceLabel: band.label,
+      statusLabel: '睡眠中',
+      hint: `当前月龄参考清醒间隔 ${band.label}（因娃而异）`,
+    };
+  }
+  if (!lastSleepEndedAt) {
+    return {
+      state: 'empty',
+      awakeMin: 0,
+      awakeLabel: '暂无醒来记录',
+      wakeUpAtLabel: '',
+      referenceLabel: band.label,
+      statusLabel: '待记录',
+      hint: `记一次睡眠或使用睡眠计时后可查看已清醒时长 · 参考 ${band.label}`,
+    };
+  }
+  const ended = parseISO(lastSleepEndedAt);
+  if (Number.isNaN(ended.getTime())) {
+    return {
+      state: 'empty',
+      awakeMin: 0,
+      awakeLabel: '暂无醒来记录',
+      wakeUpAtLabel: '',
+      referenceLabel: band.label,
+      statusLabel: '待记录',
+      hint: `记一次睡眠或使用睡眠计时后可查看已清醒时长 · 参考 ${band.label}`,
+    };
+  }
+  const awakeMin = Math.max(0, Math.floor((now.getTime() - ended.getTime()) / 60_000));
+  const wakeHour = String(ended.getHours()).padStart(2, '0');
+  const wakeMin = String(ended.getMinutes()).padStart(2, '0');
+  const wakeUpAtLabel = `${wakeHour}:${wakeMin} 醒来`;
+
+  if (awakeMin >= STALE_WAKE_THRESHOLD_MIN) {
+    return {
+      state: 'stale',
+      awakeMin,
+      awakeLabel: `超过 ${Math.floor(awakeMin / 60)} 小时`,
+      wakeUpAtLabel,
+      referenceLabel: band.label,
+      statusLabel: '间隔较长',
+      hint: `距上次记录醒来已超过 24 小时，如有漏记可补录 · 参考 ${band.label}`,
+    };
+  }
+
+  const awakeLabel = awakeMin < 1 ? '刚醒来' : formatDurationMin(awakeMin);
+  if (awakeMin >= band.maxMin) {
+    return {
+      state: 'overdue',
+      awakeMin,
+      awakeLabel,
+      wakeUpAtLabel,
+      referenceLabel: band.label,
+      statusLabel: '可留意哄睡',
+      hint: `已接近或超过月龄参考清醒上限（${band.label}，因娃而异），可留意打哈欠、揉眼等困倦信号`,
+    };
+  }
+  if (awakeMin >= band.minMin) {
+    return {
+      state: 'window',
+      awakeMin,
+      awakeLabel,
+      wakeUpAtLabel,
+      referenceLabel: band.label,
+      statusLabel: '适睡窗口',
+      hint: `正处于月龄参考清醒间隔（${band.label}，因娃而异），准备困了可以安排小睡`,
+    };
+  }
+  return {
+    state: 'fresh',
+    awakeMin,
+    awakeLabel,
+    wakeUpAtLabel,
+    referenceLabel: band.label,
+    statusLabel: '精力充沛',
+    hint: `参考清醒间隔 ${band.label}（参考区间，因娃而异）`,
+  };
+}
 
 /**
  * 纯函数推导近 N 日趋势图的展示模式（纯亲喂分钟数 vs 奶量 ml vs 睡眠小时）与空态判定。
@@ -188,7 +320,11 @@ function isWithinHours(isoStr: string | null, now: Date, windowMs: number): bool
  * 纯函数将今日汇总 KPI 转换为首页 4 张指标卡片（顺序对齐侧栏：喂养 / 睡眠 / 护理 / 健康观察）。
  * 健康观察优先级：近 48h 体温（发热自动预警色）→ 今日用药 → 历史体温（中性展示）→ 空态。
  */
-export function buildDashboardKpiCards(summary: DashboardSummary | undefined, now: Date): DashboardKpiCard[] {
+export function buildDashboardKpiCards(
+  summary: DashboardSummary | undefined,
+  now: Date,
+  isSleeping = false,
+): DashboardKpiCard[] {
   const feedingValue = summary
     ? summary.feeding.total_ml > 0
       ? `${summary.feeding.total_ml} ml`
@@ -204,9 +340,14 @@ export function buildDashboardKpiCards(summary: DashboardSummary | undefined, no
     : '今日喂养汇总';
 
   const sleepValue = summary ? formatDurationMin(summary.sleep.total_min) : '—';
-  const sleepSub = summary
+  const sleepBaseSub = summary
     ? `小睡 ${summary.sleep.nap_count} 次 · 夜觉 ${formatDurationMin(summary.sleep.night_min)}`
     : '今日睡眠汇总';
+  const sleepSub = isSleeping
+    ? `正在睡眠中 · ${sleepBaseSub}`
+    : summary?.sleep.last_sleep_ended_at
+      ? `已清醒 ${formatDurationMin(Math.max(0, Math.floor((now.getTime() - parseISO(summary.sleep.last_sleep_ended_at).getTime()) / 60_000)))} · ${sleepBaseSub}`
+      : sleepBaseSub;
 
   const careValue = summary ? `${summary.care.total_count} 次` : '—';
   const careSub = summary

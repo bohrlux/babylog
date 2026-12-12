@@ -1,0 +1,4 @@
+# Design: Wake Window Indicator
+
+1. **Backend**: Extend `records.LatestHighlights` with `LastSleepEndedAt *string`, queried in `ReadLatestHighlights` using `Where("baby_id = ?", babyID).Order("ended_at DESC, id DESC").Limit(1)`. Replace `type SleepSummary = records.SleepDailySummary` in `backend/internal/dashboard/service.go` with an embedded struct adding `LastSleepEndedAt *string \`json:"last_sleep_ended_at"\``.
+2. **Frontend**: Add pure helper `computeWakeWindowStatus` in `src/lib/dashboard.ts` with age-band reference windows (gentle guidance, clamped non-negative for small clock skew, neutral >24h stale state), and render a compact `WakeWindowBanner` on `/dashboard` and `/sleep`. Update `useLiveSleepMutation` to also invalidate `dashboard` queries on finish/cancel so `last_sleep_ended_at` stays fresh.
