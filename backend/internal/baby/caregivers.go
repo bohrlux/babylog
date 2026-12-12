@@ -56,6 +56,9 @@ func AllowsAction(role, method, path string) bool {
 	if role != "owner" && role != "manager" && role != "recorder" && role != "viewer" {
 		return false
 	}
+	if path == "/notifications" || strings.HasPrefix(path, "/notifications/") {
+		return canManage(role)
+	}
 	if method == "GET" || method == "HEAD" {
 		return true
 	}

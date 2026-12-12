@@ -20,6 +20,10 @@ import (
 	"github.com/nt1r/babylog/backend/internal/config"
 	"github.com/nt1r/babylog/backend/internal/database"
 	"github.com/nt1r/babylog/backend/internal/httpapi"
+	"github.com/nt1r/babylog/backend/internal/notifications"
+	"github.com/nt1r/babylog/backend/internal/records"
+	"github.com/nt1r/babylog/backend/internal/reminders"
+	"github.com/nt1r/babylog/backend/internal/vaccines"
 )
 
 // newServeCommand 构建 `babylog serve` 子命令，用于启动内置 HTTP 服务。
@@ -97,9 +101,20 @@ func runServe(parentCtx context.Context) error {
 	fmt.Fprintf(os.Stdout, "BabyLog 服务已启动（%s）：http://%s:%d\n", formatVersionString(), displayHost, listeningPort)
 
 	// 5. 监听 SIGINT（Ctrl+C）与 SIGTERM（容器/系统停止信号）：
-	// 收到信号后 ctx.Done() 通道关闭，触发下方优雅停机；defer stop() 在退出时注销信号监听。
+	// 收到信号后 ctx.Done() 通道关闭，触发后台推送调度器与下方 HTTP 服务优雅停机；defer stop() 在退出时注销信号监听。
 	ctx, stop := signal.NotifyContext(parentCtx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	gormDB := db.Gorm()
+	dispatcher := notifications.NewDispatcher(
+		gormDB,
+		reminders.NewStore(gormDB),
+		vaccines.NewStore(gormDB),
+		records.NewStore(gormDB),
+		nil,
+		logger,
+	)
+	dispatcher.Start(ctx, time.Minute)
 
 	// 在后台协程（goroutine）中运行 HTTP 服务，避免阻塞主协程监听退出信号；
 	// 使用容量为 1 的缓冲通道（chan）传递退出结果，确保即便主协程先走停机分支，后台发送也不会永久阻塞泄漏。

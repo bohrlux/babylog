@@ -120,12 +120,18 @@ function RemindersPage() {
       >
         <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            这里显示应用内待办。导入系统日历后，由日历应用安排提醒；关闭 BabyLog 后的后台推送暂未提供。
+            这里显示应用内待办。导入系统日历后由日历应用提醒；如需关闭应用后接收通知，可在设置中配置 Bark、ntfy、Webhook
+            或企微飞书推送。
           </p>
-          <Button variant="outline" render={<Link to="/vaccines" />} nativeButton={false}>
-            <Syringe className="size-4" />
-            查看疫苗接种计划
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" render={<Link to="/vaccines" />} nativeButton={false}>
+              <Syringe className="size-4" />
+              查看疫苗接种计划
+            </Button>
+            <Button variant="outline" render={<Link to="/settings" />} nativeButton={false}>
+              配置后台推送通知
+            </Button>
+          </div>
           <div className="flex flex-wrap gap-2">
             {(['today', 'upcoming', 'history', 'plans'] as const).map((key) => (
               <Button key={key} variant={view === key ? 'secondary' : 'ghost'} onClick={() => setView(key)}>

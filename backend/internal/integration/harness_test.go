@@ -24,7 +24,11 @@ import (
 	"github.com/nt1r/babylog/backend/internal/auth"
 	"github.com/nt1r/babylog/backend/internal/database"
 	"github.com/nt1r/babylog/backend/internal/httpapi"
+	"github.com/nt1r/babylog/backend/internal/notifications"
+	"github.com/nt1r/babylog/backend/internal/records"
+	"github.com/nt1r/babylog/backend/internal/reminders"
 	"github.com/nt1r/babylog/backend/internal/timeutil"
+	"github.com/nt1r/babylog/backend/internal/vaccines"
 )
 
 const (
@@ -321,6 +325,19 @@ func setupDistFixtures(t *testing.T, tempRoot string) string {
 
 func (a *TestApp) Client() *AppClient {
 	return a.client
+}
+
+// NotificationDispatcher 返回绑定隔离 SQLite 与当前测试时钟的后台推送调度器，供测试确定性触发单轮调度。
+func (a *TestApp) NotificationDispatcher() *notifications.Dispatcher {
+	gormDB := a.db.Gorm()
+	return notifications.NewDispatcher(
+		gormDB,
+		reminders.NewStore(gormDB),
+		vaccines.NewStore(gormDB),
+		records.NewStore(gormDB),
+		nil,
+		nil,
+	).WithClock(a.Clock.Now)
 }
 
 func (a *TestApp) UnauthenticatedClient() *AppClient {

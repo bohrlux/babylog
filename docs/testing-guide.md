@@ -95,6 +95,9 @@
 | 数据备份 | `data_backup_test.go` / `TestBackupRejectsCorruptionAndExistingTargets` | 失败/拒绝 | 缺失源、已有目标、不可写父路径、取消、损坏清单与数据库、旁路日志拒绝，源库完整性保留；POSIX 权限分支待 Linux 执行 |
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersMedicineJourney` | 正常主流程 | 计划修订、暂停恢复、并发只记一次用药、无效用药回滚、历史与删除后重试不重建 |
 | 照护提醒 | `care_reminders_test.go` / `TestCareRemindersIsolationAndResume` | 边界/变体 | 体检实际完成、未来时间/日程拒绝、跨账号读写处理隔离、暂停 60 天后有界恢复 |
+| 后台推送 | `background_notifications_test.go` / `TestNotificationsChannelCRUDAndTestSend` | 正常主流程 | 推送通道 CRUD、密钥脱敏与三态更新、测试推送成功/失败状态落库与级联删除 |
+| 后台推送 | `background_notifications_test.go` / `TestNotificationsBackgroundDispatcherDeduplication` | 正常主流程 | 后台调度单轮扫描提醒/疫苗/喂养间隔、去重防轰炸与新喂养重置间隔 |
+| 后台推送 | `background_notifications_test.go` / `TestNotificationsPermissionAndValidationGuards` | 失败/拒绝 | 匿名 401、可记录/仅查看 403、外宝宝 404、SSRF/协议/参数校验与 10 条上限 400 |
 | 睡眠计时 | `live_sleep_test.go` / `TestLiveSleepLifecycle` | 跨模块主流程 | 唯一进行中、重开恢复、修正冲突、无效及超 24 小时结束拒绝、双设备并发完成一次、跨午夜小计及取消无记录 |
 | 亲喂计时 | `live_breastfeeding_test.go` / `TestLiveBreastfeedingLifecycle` | 跨模块主流程 | 左右分段、暂停重开恢复、版本/跨宝宝保护、并发结束一次、总时长与侧别/默认值回读、删除后不重建 |
 | 亲喂计时 | `live_breastfeeding_test.go` / `TestLiveBreastfeedingCancellation` | 失败/拒绝 | 非法分钟拒绝保留原计时、取消不生成记录 |

@@ -32,7 +32,7 @@ The system SHALL process an occurrence as completed or skipped at most once per 
 - **THEN** no outcome or health record is created
 
 ### Requirement: Reminder workspace and calendar export
-The web application SHALL show today/overdue, upcoming and processed reminders, plan editing and pause controls. Medicine completion SHALL require confirmation of actual time/name/dosage. It SHALL provide calendar export with stable occurrence identity and explicit timezone conversion, link existing vaccine schedules without duplicating them, and explain that background notifications are not included.
+The web application SHALL show today/overdue, upcoming and processed reminders, plan editing and pause controls. Medicine completion SHALL require confirmation of actual time/name/dosage. It SHALL provide calendar export with stable occurrence identity and explicit timezone conversion, link existing vaccine schedules without duplicating them, and explain browser notification limits alongside a shortcut to optional server-side push channels in settings.
 
 #### Scenario: Confirm a reminder and inspect its history
 - **WHEN** a parent confirms or skips an occurrence and returns to the list
